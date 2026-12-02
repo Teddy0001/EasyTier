@@ -26,8 +26,9 @@ start_pc() {
   [ -x "$bridge" ] || { echo "缺 $bridge"; exit 1; }
   pkill -x easytier-core 2>/dev/null; pkill -x easytier-web-lite 2>/dev/null; sleep 1
   cd "$REPO"
-  setsid nohup ./target/release/easytier-core --no-tun true --rpc-portal "$RPC" \
-    --network-name wl --network-secret s3 -i 10.99.0.40 -p "$RELAY" \
+  # Blank core: RPC only, no pre-defined network, and --no-listener so it does
+  # not occupy listener ports (11010) that UI-created networks need.
+  setsid nohup ./target/release/easytier-core --no-listener --no-tun true --rpc-portal "$RPC" \
     >/tmp/opencode/core-wl.log 2>&1 &
   sleep 6
   setsid nohup "$bridge" --bind "$BIND" --port "$PORT" --rpc-portal "tcp://$RPC" \
@@ -47,7 +48,7 @@ start_phone() {
   PHONE_CP "$REPO/punch-fusion/web-lite/dist/index.html" root@127.0.0.1:/tmp/wl/dist/
   PHONE_CP "$REPO"/punch-fusion/web-lite/dist/assets/* root@127.0.0.1:/tmp/wl/dist/assets/
   PHONE "chmod +x /tmp/easytier-core /tmp/wl/easytier-web-lite
-    setsid nohup /tmp/easytier-core --no-tun true --rpc-portal $RPC --network-name wl --network-secret s3 -i 10.99.0.41 -p $RELAY </dev/null >/tmp/wl/core.log 2>&1 &
+    setsid nohup /tmp/easytier-core --no-listener --no-tun true --rpc-portal $RPC </dev/null >/tmp/wl/core.log 2>&1 &
     sleep 6
     cd /tmp/wl
     setsid nohup /tmp/wl/easytier-web-lite --bind $BIND --port $PORT --rpc-portal tcp://$RPC --static /tmp/wl/dist </dev/null >/tmp/wl/bridge.log 2>&1 &
