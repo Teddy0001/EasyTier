@@ -1,7 +1,7 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -22,7 +22,7 @@ use crate::{
 use super::{
     SelectPunchListener, SendPunchPacketBothEasySym, SendPunchPacketCone, SendPunchPacketEasySym,
     SendPunchPacketHardSym, UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchSignaling,
-    UdpNatType, UdpPunchSocket, UdpSocketArray,
+    UdpNatType, UdpPunchSocket, UdpSocketArray, LearnedPortPredictor,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +48,7 @@ pub fn apply_peer_easy_sym_port_offset(base_port: u16, peer_is_incremental: bool
     }
 }
 
-use super::common::{EASY_SYM_SCAN_PORTS_PER_TICK, EASY_SYM_SCAN_WINDOW, easy_sym_scan_ports};
+use super::common::{EASY_SYM_SCAN_PORTS_PER_TICK, EASY_SYM_SCAN_WINDOW};
 
 #[tracing::instrument(skip(runtime, signaling), fields(dst_peer_id), err)]
 pub async fn punch_cone_to_cone<R, S>(
@@ -453,6 +453,9 @@ where
     runtime: Arc<R>,
     signaling: Arc<S>,
     stun: Arc<dyn StunInfoProvider>,
+    /// Cross-round adaptive predictor for the peer's allocation stride. The
+    /// client is long-lived, so learning persists between punch attempts.
+    predictor: StdMutex<LearnedPortPredictor>,
 }
 
 impl<R, S> UdpBothEasySymPunchClient<R, S>
@@ -465,6 +468,7 @@ where
             runtime,
             signaling,
             stun,
+            predictor: StdMutex::new(LearnedPortPredictor::new()),
         }
     }
 
@@ -530,19 +534,23 @@ where
 
         let now = Instant::now();
         let punch_packet = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
-        // Scan a window around the peer's advertised fresh mapping base rather
-        // than probing a single predicted point. A non-unit allocation step or
-        // ports skipped by other flows would otherwise push the real mapping
-        // outside the legacy fixed +/- DST_PORT_OFFSET probe.
-        let scan_base = remote_mapped_addr.port();
-        let scan_ports = easy_sym_scan_ports(scan_base, peer_is_incremental);
+        // Feed the peer's freshly advertised base into the adaptive predictor
+        // (learns stride length + allocation direction across rounds), then use
+        // its candidate list instead of a fixed window.
+        let scan_ports = {
+            let mut pred = self
+                .predictor
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            pred.observe_base(remote_mapped_addr.port());
+            pred.candidates(remote_mapped_addr.port(), peer_is_incremental, EASY_SYM_SCAN_WINDOW)
+        };
         let mut scan_cursor = 0usize;
         tracing::debug!(
             ?remote_mapped_addr,
             ?remote_ret,
-            scan_base,
             candidates = scan_ports.len(),
-            "start window scan hole punch for both easy sym"
+            "start adaptive window scan for both easy sym"
         );
 
         while now.elapsed().as_millis() < (REMOTE_WAIT_TIME_MS + 1000).into() {
@@ -623,6 +631,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        connectivity::hole_punch::udp::common::easy_sym_scan_ports,
         proto::common::{NatType, StunInfo},
         socket::udp::VirtualUdpSocket,
     };

@@ -2,6 +2,7 @@ mod binding;
 mod client;
 mod common;
 mod connector;
+mod predict;
 mod punch_listener;
 mod rpc;
 mod runtime;
@@ -14,6 +15,7 @@ pub(crate) use client::{
     UdpBothEasySymPunchClient, UdpHolePunchClientError, UdpSymToConePunchClient, punch_cone_to_cone,
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
+pub(crate) use predict::LearnedPortPredictor;
 pub(crate) use connector::{UdpHolePunchConnector, UdpSymPunchLock};
 pub(crate) use punch_listener::{
     MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, ReusableUdpPunchListener, can_reuse_port_mapping_listener,
