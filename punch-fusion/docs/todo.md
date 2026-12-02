@@ -9,10 +9,15 @@
 - [x] **T3** rendezvous 同步开火：`SendPunchPacketHardSym` 加 `start_delay_ms`（两端共享 lead）—— `f163c723`
 - [x] **T4** 判型三维：`NatCapabilities`（mapping/filtering/allocation），从现有 `NatType` 推导，不动 proto —— `f163c723`
 - [x] **T6** 收尾：`docs/progress.md` + CHANGELOG 汇总 —— `e42c77c3`
-- [ ] **T7** 本机 Web 控制面板（替代 App）
+- [x] **T7** 本机 Web 控制面板（手写简化版，备用）
       - [x] `easytier-core --punch-intensity`（+ `ET_PUNCH_INTENSITY`）
       - [x] `punch-fusion/web/{panel.py,index.html,README.md,deploy.sh}`
-      - [x] 双端部署 + 全功能实测（PC 面板全 API + 强度切换；手机面板 + PC↔手机 P2P 直连 33ms）
+      - [x] 双端部署 + 全功能实测
+- [x] **T8** 官方 UI 网页版（复用 `easytier-frontend-lib`）—— `b009b66c`
+      - [x] Rust 桥 `easytier-web-lite`（HTTP → core rpc-portal）
+      - [x] `punch-fusion/web-lite/`（单机版前端，挂官方 `RemoteManagement`）
+      - [x] 实测：官方「编辑网络」表单渲染 + 创建/运行网络成功 + 零错误
+      - [x] 双端部署（PC + 手机 PRoot）
 
 ## 每项固定验收门
 
