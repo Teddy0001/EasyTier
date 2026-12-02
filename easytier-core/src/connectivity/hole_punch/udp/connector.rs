@@ -21,7 +21,7 @@ use crate::{
 use crate::connectivity::hole_punch::policy::BackOff;
 
 use super::{
-    BLACKLIST_TIMEOUT_SEC, UdpBothEasySymPunchClient, UdpHolePunchClientError,
+    BLACKLIST_TIMEOUT_SEC, PunchTuning, UdpBothEasySymPunchClient, UdpHolePunchClientError,
     UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignaling, UdpHolePunchTransportSink,
     UdpNatType, UdpPunchClientMethod, UdpPunchSocket, UdpPunchTaskInfo, UdpSymToConePunchClient,
     collect_udp_punch_tasks, punch_cone_to_cone, should_blacklist_signal_error,
@@ -92,6 +92,7 @@ where
     stun: Arc<dyn StunInfoProvider>,
     sym_punch_lock: UdpSymPunchLock,
     try_cone_before_sym: AtomicBool,
+    tuning: PunchTuning,
 }
 
 pub struct UdpHolePunchConnectorData<P, S, T, R>
@@ -132,15 +133,17 @@ where
             try_cone_before_sym: Arc::new(AtomicBool::new(
                 parts.try_cone_before_sym.load(Ordering::Relaxed),
             )),
-            sym_to_cone_client: UdpSymToConePunchClient::new(
+            sym_to_cone_client: UdpSymToConePunchClient::with_tuning(
                 parts.runtime.clone(),
                 parts.signaling.clone(),
                 parts.stun.clone(),
+                parts.tuning,
             ),
-            both_easy_sym_client: UdpBothEasySymPunchClient::new(
+            both_easy_sym_client: UdpBothEasySymPunchClient::with_tuning(
                 parts.runtime.clone(),
                 parts.signaling.clone(),
                 parts.stun.clone(),
+                parts.tuning,
             ),
         })
     }
@@ -485,6 +488,28 @@ where
         sym_punch_lock: UdpSymPunchLock,
         external_signal: Option<Arc<ExternalTaskSignal>>,
     ) -> Self {
+        Self::with_tuning(
+            peer_source,
+            signaling,
+            transport_sink,
+            runtime,
+            stun,
+            sym_punch_lock,
+            external_signal,
+            super::tuning::global_tuning(),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_tuning(
+        peer_source: Arc<P>,
+        signaling: Arc<S>,
+        transport_sink: Arc<T>,
+        runtime: Arc<R>,
+        stun: Arc<dyn StunInfoProvider>,
+        sym_punch_lock: UdpSymPunchLock,
+        external_signal: Option<Arc<ExternalTaskSignal>>,
+        tuning: PunchTuning,
+    ) -> Self {
         let parts = Arc::new(UdpHolePunchConnectorParts {
             peer_source,
             signaling,
@@ -493,6 +518,7 @@ where
             stun,
             sym_punch_lock,
             try_cone_before_sym: AtomicBool::new(true),
+            tuning,
         });
         let data = UdpHolePunchConnectorData::new(parts);
         Self {

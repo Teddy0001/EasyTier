@@ -9,6 +9,7 @@ mod runtime;
 mod server;
 mod socket_array;
 mod task;
+mod tuning;
 
 pub(crate) use binding::CoreUdpHolePunchService;
 pub(crate) use client::{
@@ -16,6 +17,7 @@ pub(crate) use client::{
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
 pub(crate) use predict::LearnedPortPredictor;
+pub use tuning::{PunchIntensity, PunchTuning};
 pub(crate) use connector::{UdpHolePunchConnector, UdpSymPunchLock};
 pub(crate) use punch_listener::{
     MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, ReusableUdpPunchListener, can_reuse_port_mapping_listener,

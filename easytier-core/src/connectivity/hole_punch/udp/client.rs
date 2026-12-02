@@ -22,7 +22,7 @@ use crate::{
 use super::{
     SelectPunchListener, SendPunchPacketBothEasySym, SendPunchPacketCone, SendPunchPacketEasySym,
     SendPunchPacketHardSym, UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchSignaling,
-    UdpNatType, UdpPunchSocket, UdpSocketArray, LearnedPortPredictor,
+    UdpNatType, UdpPunchSocket, UdpSocketArray, LearnedPortPredictor, PunchTuning,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -35,10 +35,11 @@ pub enum UdpHolePunchClientError {
 
 pub type UdpHolePunchClientResult<T> = Result<T, UdpHolePunchClientError>;
 
-const UDP_ARRAY_SIZE_FOR_HARD_SYM: usize = 84;
-const UDP_ARRAY_SIZE_FOR_BOTH_EASY_SYM: usize = 25;
-const DST_PORT_OFFSET: u16 = 20;
 const REMOTE_WAIT_TIME_MS: u64 = 5000;
+
+/// Legacy single-point offset (kept for the easy-sym→cone request base and
+/// tests). The scan window itself now comes from `PunchTuning`.
+const DST_PORT_OFFSET: u16 = 20;
 
 pub fn apply_peer_easy_sym_port_offset(base_port: u16, peer_is_incremental: bool) -> u16 {
     if peer_is_incremental {
@@ -48,7 +49,7 @@ pub fn apply_peer_easy_sym_port_offset(base_port: u16, peer_is_incremental: bool
     }
 }
 
-use super::common::{EASY_SYM_SCAN_PORTS_PER_TICK, EASY_SYM_SCAN_WINDOW};
+
 
 #[tracing::instrument(skip(runtime, signaling), fields(dst_peer_id), err)]
 pub async fn punch_cone_to_cone<R, S>(
@@ -190,6 +191,7 @@ where
     udp_array: RwLock<Option<Arc<UdpSocketArray<R>>>>,
     try_direct_connect: AtomicBool,
     punch_predictably: AtomicBool,
+    tuning: PunchTuning,
 }
 
 impl<R, S> UdpSymToConePunchClient<R, S>
@@ -198,6 +200,15 @@ where
     S: UdpHolePunchSignaling + 'static,
 {
     pub fn new(runtime: Arc<R>, signaling: Arc<S>, stun: Arc<dyn StunInfoProvider>) -> Self {
+        Self::with_tuning(runtime, signaling, stun, super::tuning::global_tuning())
+    }
+
+    pub fn with_tuning(
+        runtime: Arc<R>,
+        signaling: Arc<S>,
+        stun: Arc<dyn StunInfoProvider>,
+        tuning: PunchTuning,
+    ) -> Self {
         Self {
             runtime,
             signaling,
@@ -205,6 +216,7 @@ where
             udp_array: RwLock::new(None),
             try_direct_connect: AtomicBool::new(true),
             punch_predictably: AtomicBool::new(true),
+            tuning,
         }
     }
 
@@ -218,7 +230,7 @@ where
         let udp_array = wlocked
             .get_or_insert_with(|| {
                 Arc::new(UdpSocketArray::new_with_context(
-                    UDP_ARRAY_SIZE_FOR_HARD_SYM,
+                    self.tuning.hard_sym_socket_count,
                     self.runtime.clone(),
                     self.runtime.socket_context(),
                 ))
@@ -252,6 +264,7 @@ where
         remote_mapped_addr: SocketAddr,
         public_ips: Vec<Ipv4Addr>,
         tid: u32,
+        scan_window: u16,
     ) {
         let Some(inc) = my_nat_info.get_inc_of_easy_sym() else {
             return;
@@ -261,7 +274,7 @@ where
             public_ips,
             transaction_id: tid,
             base_port_num: base_port_for_easy_sym.unwrap() as u32,
-            max_port_num: EASY_SYM_SCAN_WINDOW as u32,
+            max_port_num: scan_window as u32,
             is_incremental: inc,
         };
         tracing::debug!(?req, "send punch packet for easy sym start");
@@ -404,6 +417,7 @@ where
                     remote_mapped_addr,
                     public_ips.clone(),
                     tid,
+                    self.tuning.easy_sym_scan_window,
                 ),
             ));
             let ret_socket = self
@@ -456,6 +470,7 @@ where
     /// Cross-round adaptive predictor for the peer's allocation stride. The
     /// client is long-lived, so learning persists between punch attempts.
     predictor: StdMutex<LearnedPortPredictor>,
+    tuning: PunchTuning,
 }
 
 impl<R, S> UdpBothEasySymPunchClient<R, S>
@@ -464,11 +479,21 @@ where
     S: UdpHolePunchSignaling + 'static,
 {
     pub fn new(runtime: Arc<R>, signaling: Arc<S>, stun: Arc<dyn StunInfoProvider>) -> Self {
+        Self::with_tuning(runtime, signaling, stun, super::tuning::global_tuning())
+    }
+
+    pub fn with_tuning(
+        runtime: Arc<R>,
+        signaling: Arc<S>,
+        stun: Arc<dyn StunInfoProvider>,
+        tuning: PunchTuning,
+    ) -> Self {
         Self {
             runtime,
             signaling,
             stun,
             predictor: StdMutex::new(LearnedPortPredictor::new()),
+            tuning,
         }
     }
 
@@ -483,7 +508,7 @@ where
         *is_busy = false;
 
         let udp_array = UdpSocketArray::new_with_context(
-            UDP_ARRAY_SIZE_FOR_BOTH_EASY_SYM,
+            self.tuning.both_easy_sym_socket_count,
             self.runtime.clone(),
             self.runtime.socket_context(),
         );
@@ -517,7 +542,7 @@ where
                         cur_mapped_addr.port(),
                         me_is_incremental,
                     ) as u32,
-                    udp_socket_count: UDP_ARRAY_SIZE_FOR_BOTH_EASY_SYM as u32,
+                    udp_socket_count: self.tuning.both_easy_sym_socket_count as u32,
                     wait_time_ms: REMOTE_WAIT_TIME_MS as u32,
                 },
             )
@@ -543,7 +568,11 @@ where
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             pred.observe_base(remote_mapped_addr.port());
-            pred.candidates(remote_mapped_addr.port(), peer_is_incremental, EASY_SYM_SCAN_WINDOW)
+            pred.candidates(
+                remote_mapped_addr.port(),
+                peer_is_incremental,
+                self.tuning.easy_sym_scan_window,
+            )
         };
         let mut scan_cursor = 0usize;
         tracing::debug!(
@@ -554,7 +583,7 @@ where
         );
 
         while now.elapsed().as_millis() < (REMOTE_WAIT_TIME_MS + 1000).into() {
-            for _ in 0..EASY_SYM_SCAN_PORTS_PER_TICK {
+            for _ in 0..self.tuning.easy_sym_scan_ports_per_tick {
                 let port = scan_ports[scan_cursor];
                 scan_cursor += 1;
                 if scan_cursor >= scan_ports.len() {
@@ -631,7 +660,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        connectivity::hole_punch::udp::common::easy_sym_scan_ports,
+        connectivity::hole_punch::udp::common::{easy_sym_scan_ports, EASY_SYM_SCAN_WINDOW},
         proto::common::{NatType, StunInfo},
         socket::udp::VirtualUdpSocket,
     };
@@ -1094,7 +1123,7 @@ mod tests {
         );
         assert_eq!(req.public_ips, vec![Ipv4Addr::new(127, 0, 0, 1)]);
         assert_eq!(req.base_port_num, 10000);
-        assert_eq!(req.max_port_num, EASY_SYM_SCAN_WINDOW as u32);
+        assert_eq!(req.max_port_num, PunchTuning::default().easy_sym_scan_window as u32);
         assert!(req.is_incremental);
 
         let hard_requests = signaling.hard_requests.lock().await;
@@ -1110,7 +1139,7 @@ mod tests {
         assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 2);
         assert_eq!(
             runtime.bind_count.load(Ordering::Relaxed),
-            UDP_ARRAY_SIZE_FOR_HARD_SYM
+            PunchTuning::default().hard_sym_socket_count
         );
     }
 
@@ -1202,7 +1231,7 @@ mod tests {
         let array = client.prepare_udp_array().await.unwrap();
         let remote = SocketAddr::from(([203, 0, 113, 1], 30000));
 
-        for tid in 0..=UDP_ARRAY_SIZE_FOR_HARD_SYM as u32 {
+        for tid in 0..=PunchTuning::default().hard_sym_socket_count as u32 {
             array.add_interest_tid(tid);
             let socket = runtime
                 .sockets
@@ -1244,7 +1273,7 @@ mod tests {
             ));
             assert_eq!(
                 runtime.bind_count.load(Ordering::Relaxed),
-                UDP_ARRAY_SIZE_FOR_HARD_SYM + tid as usize + 1,
+                PunchTuning::default().hard_sym_socket_count + tid as usize + 1,
             );
         }
     }
@@ -1305,7 +1334,7 @@ mod tests {
         assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 1);
         assert_eq!(
             runtime.bind_count.load(Ordering::Relaxed),
-            UDP_ARRAY_SIZE_FOR_BOTH_EASY_SYM
+            PunchTuning::default().both_easy_sym_socket_count
         );
 
         let both_requests = signaling.both_requests.lock().await;
@@ -1315,7 +1344,7 @@ mod tests {
         assert_eq!(req.dst_port_num, 10020);
         assert_eq!(
             req.udp_socket_count,
-            UDP_ARRAY_SIZE_FOR_BOTH_EASY_SYM as u32
+            PunchTuning::default().both_easy_sym_socket_count as u32
         );
         assert_eq!(req.wait_time_ms, REMOTE_WAIT_TIME_MS as u32);
     }

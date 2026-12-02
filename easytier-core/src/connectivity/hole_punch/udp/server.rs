@@ -24,12 +24,12 @@ use crate::{
 };
 
 use super::{
-    MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, ReusableUdpPunchListener, SelectPunchListener,
-    SelectPunchListenerResponse, SendPunchPacketBothEasySym, SendPunchPacketBothEasySymResponse,
-    SendPunchPacketCone, SendPunchPacketEasySym, SendPunchPacketHardSym,
-    SendPunchPacketHardSymResponse, UdpHolePunchInbound, UdpHolePunchRuntime,
-    UdpHolePunchSignalError, UdpHolePunchTransportSink, UdpPunchListener, UdpSocketArray,
-    UdpSymPunchLock, can_reuse_port_mapping_listener, can_reuse_public_listener,
+    MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, PunchTuning, ReusableUdpPunchListener,
+    SelectPunchListener, SelectPunchListenerResponse, SendPunchPacketBothEasySym,
+    SendPunchPacketBothEasySymResponse, SendPunchPacketCone, SendPunchPacketEasySym,
+    SendPunchPacketHardSym, SendPunchPacketHardSymResponse, UdpHolePunchInbound,
+    UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchTransportSink, UdpPunchListener,
+    UdpSocketArray, UdpSymPunchLock, can_reuse_port_mapping_listener, can_reuse_public_listener,
     select_reusable_port_mapping_listener_idx, select_reusable_public_listener_idx,
     should_create_public_listener, should_retry_public_listener_selection,
 };
@@ -58,6 +58,7 @@ where
     shuffled_port_vec: Arc<Vec<u16>>,
     admission: RwLock<()>,
     stopping: AtomicBool,
+    tuning: PunchTuning,
 }
 
 impl<R, T> UdpHolePunchServer<R, T>
@@ -70,6 +71,22 @@ where
         stun: Arc<dyn StunInfoProvider>,
         transport_sink: Arc<T>,
         sym_punch_lock: UdpSymPunchLock,
+    ) -> Self {
+        Self::with_tuning(
+            runtime,
+            stun,
+            transport_sink,
+            sym_punch_lock,
+            super::tuning::global_tuning(),
+        )
+    }
+
+    pub fn with_tuning(
+        runtime: Arc<R>,
+        stun: Arc<dyn StunInfoProvider>,
+        transport_sink: Arc<T>,
+        sym_punch_lock: UdpSymPunchLock,
+        tuning: PunchTuning,
     ) -> Self {
         let common = Arc::new(UdpHolePunchServerCommon::new(
             runtime.clone(),
@@ -89,6 +106,7 @@ where
             shuffled_port_vec: Arc::new(shuffled_port_vec),
             admission: RwLock::new(()),
             stopping: AtomicBool::new(true),
+            tuning,
         }
     }
 
@@ -231,9 +249,10 @@ where
 
         let last_port_index = request.port_index as usize;
         let round = request.round.max(1);
-        let mut max_k2: u32 = rand::thread_rng().gen_range(600..800);
+        let mut max_k2: u32 =
+            rand::thread_rng().gen_range(self.tuning.hard_sym_scan_min..self.tuning.hard_sym_scan_max);
         if round > 2 {
-            max_k2 = (max_k2 * 2 / round).max(MAX_K1_FOR_RANDOM_HARD_SYM);
+            max_k2 = (max_k2 * 2 / round).max(self.tuning.max_k1_for_random_hard_sym);
         }
 
         let mut next_port_index = 0;

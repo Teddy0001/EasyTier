@@ -26,6 +26,8 @@ const DIFF_BUFFER: usize = 32;
 const PORT_BUFFER: usize = 32;
 
 /// Max candidates produced by one prediction pass (bounds burst size).
+/// The effective bound is [`crate::connectivity::hole_punch::udp::tuning::PunchTuning::max_predicted_ports`];
+/// this is only the compile-time fallback used where no tuning is threaded.
 pub const MAX_PREDICTED_PORTS: usize = 48;
 
 /// Wrap-normalised forward difference `b - a` over the 16-bit port ring.
