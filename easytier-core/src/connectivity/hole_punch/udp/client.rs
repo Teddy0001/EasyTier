@@ -48,6 +48,47 @@ pub fn apply_peer_easy_sym_port_offset(base_port: u16, peer_is_incremental: bool
     }
 }
 
+/// Radius of the symmetric-NAT port scan used when both peers are
+/// easy-symmetric and have exchanged their fresh mapping base over signaling.
+///
+/// The legacy behavior probed a single `base +/- DST_PORT_OFFSET` point, which
+/// assumes an allocation step of 1 and no skipped ports. A real allocator may
+/// step by more than one (e.g. `+= 2`) or skip ports taken by other flows, so
+/// the actual mapping drifts away from the exchanged base. Scanning a window
+/// around the base tolerates both; candidates are interleaved outward so the
+/// nearest (most likely) ports are tried first.
+const EASY_SYM_SCAN_WINDOW: u16 = 256;
+
+/// Candidate ports probed per 100ms tick to bound the burst size on the wire.
+const EASY_SYM_SCAN_PORTS_PER_TICK: usize = 24;
+
+/// Build the outward-interleaved port scan list around `base`, in the peer's
+/// allocation direction. The peer's expected direction is tried first at each
+/// distance, and `base` itself is always included first so behavior degrades
+/// to a single-point probe when `base` is already correct.
+pub fn easy_sym_scan_ports(base: u16, peer_is_incremental: bool) -> Vec<u16> {
+    let mut out = Vec::with_capacity(EASY_SYM_SCAN_WINDOW as usize * 2 + 1);
+    out.push(base);
+    for d in 1..=EASY_SYM_SCAN_WINDOW {
+        let expected = if peer_is_incremental {
+            base.saturating_add(d)
+        } else {
+            base.saturating_sub(d).max(1)
+        };
+        let opposite = if peer_is_incremental {
+            base.saturating_sub(d).max(1)
+        } else {
+            base.saturating_add(d)
+        };
+        for cand in [expected, opposite] {
+            if cand >= 1 && !out.contains(&cand) {
+                out.push(cand);
+            }
+        }
+    }
+    out
+}
+
 #[tracing::instrument(skip(runtime, signaling), fields(dst_peer_id), err)]
 pub async fn punch_cone_to_cone<R, S>(
     runtime: Arc<R>,
@@ -528,20 +569,33 @@ where
 
         let now = Instant::now();
         let punch_packet = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
-        remote_mapped_addr.set_port(apply_peer_easy_sym_port_offset(
-            remote_mapped_addr.port(),
-            peer_is_incremental,
-        ));
+        // Scan a window around the peer's advertised fresh mapping base rather
+        // than probing a single predicted point. A non-unit allocation step or
+        // ports skipped by other flows would otherwise push the real mapping
+        // outside the legacy fixed +/- DST_PORT_OFFSET probe.
+        let scan_base = remote_mapped_addr.port();
+        let scan_ports = easy_sym_scan_ports(scan_base, peer_is_incremental);
+        let mut scan_cursor = 0usize;
         tracing::debug!(
             ?remote_mapped_addr,
             ?remote_ret,
-            "start send hole punch packet for both easy sym"
+            scan_base,
+            candidates = scan_ports.len(),
+            "start window scan hole punch for both easy sym"
         );
 
         while now.elapsed().as_millis() < (REMOTE_WAIT_TIME_MS + 1000).into() {
-            udp_array
-                .send_with_all(&punch_packet, remote_mapped_addr)
-                .await?;
+            for _ in 0..EASY_SYM_SCAN_PORTS_PER_TICK {
+                let port = scan_ports[scan_cursor];
+                scan_cursor += 1;
+                if scan_cursor >= scan_ports.len() {
+                    scan_cursor = 0;
+                }
+                remote_mapped_addr.set_port(port);
+                udp_array
+                    .send_with_all(&punch_packet, remote_mapped_addr)
+                    .await?;
+            }
 
             crate::foundation::time::sleep(std::time::Duration::from_millis(100)).await;
 
@@ -554,9 +608,12 @@ where
                 continue;
             };
 
+            // The peer address that answered is the real mapping; probe that
+            // exact endpoint from now on instead of a predicted port.
+            let punched_remote = socket.remote_addr;
             tracing::info!(
                 ?socket,
-                ?remote_mapped_addr,
+                ?punched_remote,
                 ?tid,
                 "got punched socket in both easy sym"
             );
@@ -564,10 +621,10 @@ where
             for _ in 0..2 {
                 // The peer may still be receiving raw HolePunch packets. Keep
                 // probing this candidate until it switches to a session listener.
-                send_from_local(socket.socket.as_ref(), &punch_packet, remote_mapped_addr).await?;
+                send_from_local(socket.socket.as_ref(), &punch_packet, punched_remote).await?;
                 let connect = self
                     .runtime
-                    .connect_with_socket(socket.socket.clone(), remote_mapped_addr);
+                    .connect_with_socket(socket.socket.clone(), punched_remote);
                 tokio::pin!(connect);
                 loop {
                     tokio::select! {
@@ -579,7 +636,7 @@ where
                             break;
                         }
                         _ = crate::foundation::time::sleep(std::time::Duration::from_millis(200)) => {
-                            send_from_local(socket.socket.as_ref(), &punch_packet, remote_mapped_addr).await?;
+                            send_from_local(socket.socket.as_ref(), &punch_packet, punched_remote).await?;
                         }
                     }
                 }
@@ -1132,6 +1189,36 @@ mod tests {
         ] {
             assert_eq!(apply_peer_easy_sym_port_offset(base, incremental), expected);
         }
+    }
+
+    #[test]
+    fn easy_sym_scan_ports_is_bounded_interleaved_and_in_range() {
+        let base = 30000;
+        let ports = easy_sym_scan_ports(base, true);
+
+        // Base is always the first candidate so a correct single-point guess
+        // still wins immediately.
+        assert_eq!(ports[0], base);
+        // Expected direction is tried first at each distance.
+        assert_eq!(ports[1], base + 1);
+        assert_eq!(ports[2], base - 1);
+        // No port below 1 and no duplicates (saturation at the range edges).
+        assert!(ports.iter().all(|p| *p >= 1));
+        let mut seen = std::collections::HashSet::new();
+        assert!(ports.iter().all(|p| seen.insert(*p)));
+        // Window stays within the configured radius.
+        assert!(ports.iter().all(|p| (*p as i32 - base as i32).abs() <= EASY_SYM_SCAN_WINDOW as i32));
+    }
+
+    #[test]
+    fn easy_sym_scan_ports_handles_low_and_high_base() {
+        let low = easy_sym_scan_ports(1, false);
+        assert_eq!(low[0], 1);
+        assert!(low.iter().all(|p| *p >= 1));
+
+        let high = easy_sym_scan_ports(65535, true);
+        assert_eq!(high[0], 65535);
+        assert!(high.iter().all(|p| (1..=65535).contains(p)));
     }
 
     #[tokio::test]
