@@ -175,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(500, f"panel index.html missing: {e}", "text/plain")
         if p == "/api/status":
             return self._send(200, self.mgr.status())
+        if p == "/favicon.ico":
+            return self._send(204, b"")
         if p == "/api/logs":
             return self._send(200, self.mgr.logs(int(q.get("n", ["200"])[0])))
         if p == "/api/cli":

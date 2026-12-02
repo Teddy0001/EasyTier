@@ -114,7 +114,11 @@ th{color:#9aa4b2;font-weight:normal;font-size:11px}
 </div>
 
 <script>
-const api = (p, o) => fetch('/api/' + p, o).then(r => r.json());
+const api = (p, o) => fetch('/api/' + p, o).then(async r => {
+  const t = await r.text();
+  try { return t ? JSON.parse(t) : {}; }
+  catch(e){ return { ok:false, error: 'HTTP '+r.status+' '+t.slice(0,200) }; }
+});
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
   document.querySelectorAll('.page').forEach(x => x.classList.remove('active'));

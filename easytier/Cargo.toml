@@ -26,6 +26,12 @@ name = "easytier-cli"
 path = "src/easytier-cli.rs"
 required-features = ["management", "cli"]
 
+[[bin]]
+name = "easytier-web-lite"
+path = "src/easytier-web-lite.rs"
+required-features = ["management", "web-lite"]
+test = false
+
 [lib]
 name = "easytier"
 path = "src/lib.rs"
@@ -80,6 +86,8 @@ tokio-util = { workspace = true, features = ["codec", "net", "io", "rt"] }
 async-trait.workspace = true
 
 dashmap.workspace = true
+axum = { workspace = true, features = ["macros"] }
+tower-http = { workspace = true, features = ["cors"] }
 moka = { version = "0.12", features = ["future"] }
 # for full-path zero-copy
 zerocopy = { workspace = true, features = ["derive", "simd"] }
@@ -457,6 +465,8 @@ management = [
 ]
 management-rpc = ["easytier-core/management-rpc"]
 web-client = ["management-rpc", "easytier-core/web-client"]
+# Local single-node Web control panel (reuses the official frontend-lib UI).
+web-lite = ["management"]
 tcp-hole-punch = ["easytier-core/tcp-hole-punch"]
 # Deprecated: hotpath profiling has been removed. These feature aliases are
 # retained as no-ops so existing build scripts using `--features hotpath*`

@@ -1,0 +1,68 @@
+# Web UI（复用官方 UI）—— 实现与验收
+
+## 结论
+
+本机 `easytier-core` 有了**和桌面端 / 手机端同款的网页面板**：界面来自官方
+`easytier-frontend-lib`（`RemoteManagement` 组件），不是手写 UI。
+
+## 架构
+
+```
+浏览器 ── HTTP/JSON ──▶ easytier-web-lite（Rust 桥, axum）
+                          ├── 静态托管 web-lite/dist（官方 UI 构建产物）
+                          └── /api/<method> → ApplicationClient ──RPC──▶ easytier-core:15888
+```
+
+- **桥必须 Rust**：core 的 RPC 是 protobuf over 自定义 tunnel，脚本语言说不了。
+- 桥复用 core 的 `RemoteClientManager`（已提供全部 `handle_*` 默认实现），
+  只需 3 个抽象方法就能拿到 `RemoteClient` 的 15 个能力。
+
+## 组件
+
+| 文件 | 作用 |
+|---|---|
+| `easytier/src/easytier-web-lite.rs` | Rust 桥（bin `easytier-web-lite`） |
+| `punch-fusion/web-lite/` | 单机版前端（只挂 `RemoteManagement`，vite+vue） |
+| `punch-fusion/web-lite/src/httpClient.ts` | HTTP 版 `RemoteClient`（对齐官方 `WebRemoteClient`） |
+
+## 与前端的契约
+
+桥端点 `/api/<method>` 与 `RemoteClient` 方法一一对应，**config 必须先经
+`NetworkTypes.toBackendNetworkConfig()`**（前端 `httpClient.ts` 已做；否则会带
+proto 未声明的 flags 字段导致 422）。
+
+## 构建
+
+```bash
+# 1) 官方 UI 组件库
+cd easytier-web/frontend-lib && pnpm install && pnpm build
+# 2) 单机版前端
+cd punch-fusion/web-lite && pnpm install --ignore-workspace && pnpm build
+# 3) Rust 桥
+cargo build --release -p easytier --features web-lite --bin easytier-web-lite
+```
+
+## 运行
+
+```bash
+easytier-core --no-tun true --rpc-portal 127.0.0.1:15888 ... &   # 先起 core
+easytier-web-lite --bind 127.0.0.1 --port 8919 \
+  --rpc-portal tcp://127.0.0.1:15888 \
+  --static punch-fusion/web-lite/dist
+# 浏览器打开 http://127.0.0.1:8919
+```
+
+参数：`--bind` / `--port` / `--rpc-portal` / `--static` / `--state`。
+
+## 实测（已验收）
+
+- 页面渲染官方 `RemoteManagement`：**选择网络 / 创建新网络 / 编辑网络**
+  （基础设置、DHCP、网络名称、安全模式、初始节点、高级设置、端口转发、访问控制、运行网络）。
+- `list_network_instance_ids` / `get_network_config` / `save_config` 等经桥到 core **全通**。
+- 中文界面（lib 语言码为 `cn`）、**零 console/page 错误**。
+- 已知踩坑：前端 config 必须 `toBackendNetworkConfig()`；`/api_meta.js` 需返回空 origin；
+  Vue 需装 `primevue/{toastservice,dialogservice,confirmationservice}` + `<Toast/>等`。
+
+## 与手写面板的关系
+
+`punch-fusion/web/panel.py`（手写简化面板）**保留作备用**；主推本官方 UI 版。
