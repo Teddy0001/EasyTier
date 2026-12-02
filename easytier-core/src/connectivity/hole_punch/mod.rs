@@ -10,6 +10,9 @@ pub mod port_mapping;
 pub(crate) mod tcp;
 pub(crate) mod udp;
 
+/// Re-export the hole-punch intensity knob for host composition roots.
+pub use udp::{PunchIntensity, PunchTuning, set_global_intensity};
+
 /// Registration seam for hole-punch RPC services.
 ///
 /// The engines build the proto-generated server wrapper around their RPC

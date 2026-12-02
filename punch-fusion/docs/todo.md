@@ -9,6 +9,10 @@
 - [x] **T3** rendezvous 同步开火：`SendPunchPacketHardSym` 加 `start_delay_ms`（两端共享 lead）—— `f163c723`
 - [x] **T4** 判型三维：`NatCapabilities`（mapping/filtering/allocation），从现有 `NatType` 推导，不动 proto —— `f163c723`
 - [x] **T6** 收尾：`docs/progress.md` + CHANGELOG 汇总 —— `e42c77c3`
+- [ ] **T7** 本机 Web 控制面板（替代 App）
+      - [x] `easytier-core --punch-intensity`（+ `ET_PUNCH_INTENSITY`）
+      - [x] `punch-fusion/web/{panel.py,index.html,README.md,deploy.sh}`
+      - [x] 双端部署 + 全功能实测（PC 面板全 API + 强度切换；手机面板 + PC↔手机 P2P 直连 33ms）
 
 ## 每项固定验收门
 

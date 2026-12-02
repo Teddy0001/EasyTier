@@ -159,6 +159,35 @@ struct Cli {
 
     #[clap(long, help = t!("core_clap.disable_env_parsing").to_string())]
     disable_env_parsing: bool,
+
+    /// Hole-punch aggressiveness for symmetric NAT: conservative | balanced | aggressive.
+    /// Defaults to balanced (historical values).
+    #[arg(
+        long,
+        env = "ET_PUNCH_INTENSITY",
+        value_enum,
+        value_name = "PUNCH_INTENSITY",
+    )]
+    punch_intensity: Option<PunchIntensity>,
+}
+
+/// Clap value enum mirroring [`easytier_core::connectivity::hole_punch::udp::PunchIntensity`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum PunchIntensity {
+    Conservative,
+    Balanced,
+    Aggressive,
+}
+
+impl From<PunchIntensity> for easytier_core::connectivity::hole_punch::PunchIntensity {
+    fn from(value: PunchIntensity) -> Self {
+        use easytier_core::connectivity::hole_punch::PunchIntensity as P;
+        match value {
+            PunchIntensity::Conservative => P::Conservative,
+            PunchIntensity::Balanced => P::Balanced,
+            PunchIntensity::Aggressive => P::Aggressive,
+        }
+    }
 }
 
 #[derive(Parser, Debug, Default, PartialEq, Eq)]
@@ -1579,6 +1608,12 @@ pub async fn main() -> ExitCode {
         } else {
             return ExitCode::SUCCESS;
         }
+    }
+
+    // Apply the hole-punch intensity before any instance starts, so it reaches
+    // every punch path through the process-wide default.
+    if let Some(intensity) = cli.punch_intensity {
+        easytier_core::connectivity::hole_punch::set_global_intensity(intensity.into());
     }
 
     let mut ret_code = 0;

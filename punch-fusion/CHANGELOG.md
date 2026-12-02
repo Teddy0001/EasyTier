@@ -21,7 +21,18 @@
 | `2896c2ce` | `punch-fusion/`：docs + test 清单 + 回归脚本 |
 | `736d90a8` | 回归结果记录 + 脚本路径修正 |
 | `72d8d3f0` | 执行计划 |
-| (T1/T2) | `net-regression.sh` 手机进程保活（PRoot 断连回收后台进程） |
+| `40513108` | 最终验收结果 |
+| (T7) | `easytier-core --punch-intensity` + `punch-fusion/web/`（本机 Web 控制面板） |
+
+## T7：本机 Web 控制面板（替代 App）
+
+- **core**：新增 `--punch-intensity {conservative|balanced|aggressive}`（env `ET_PUNCH_INTENSITY`），启动时经 `set_global_intensity` 生效。
+- **面板**（`punch-fusion/web/`，零第三方依赖）：
+  - `panel.py`：托管一个 `easytier-core` 进程 + 用 `easytier-cli -o json` 读所有状态 + REST API。
+  - `index.html`：单文件、暗色、手机友好，6 Tab（状态/路由/转发/安全/日志/设置）。
+  - `deploy.sh`：双端（PC / 手机 PRoot）一键部署。
+- **实测**：PC 面板全 API ✅、强度切换生效（进程 argv 实测变化）✅、手机面板 ✅、
+  **PC↔手机经面板各自启动的 core 打洞直连 33ms（双向确认 cost=p2p, tun=tcp,udp）** ✅。
 
 ## 明确未改动（避免回归）
 

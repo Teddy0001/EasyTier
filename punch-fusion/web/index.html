@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>EasyTier 控制面板</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+     background:#0f1115;color:#e8e8e8;font-size:14px;padding-bottom:64px}
+h2{font-size:15px;margin:14px 0 8px;color:#8fd4ff}
+.card{background:#1a1d24;border-radius:8px;padding:12px;margin:8px 12px}
+.btn{display:inline-block;padding:8px 14px;border:none;border-radius:6px;
+     background:#3d7eff;color:#fff;font-size:14px;cursor:pointer}
+.btn.danger{background:#e74c3c}.btn.ok{background:#2ea043}
+.btn.small{padding:4px 10px;font-size:12px}.btn:disabled{opacity:.5}
+input,select{width:100%;padding:8px 12px;border:1px solid #333;border-radius:6px;
+     background:#26272e;color:#e8e8e8;font-size:14px;margin:4px 0}
+label{display:block;font-size:12px;color:#9aa4b2;margin:8px 0 2px}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px}
+.badge.ok{background:#1a3a2a;color:#7fe08a}.badge.err{background:#3a1a1a;color:#e88}
+.badge.warn{background:#3a2a1a;color:#fd9}
+.tabbar{position:fixed;bottom:0;left:0;right:0;display:flex;background:#1a1d24;
+        border-top:1px solid #333;z-index:9;flex-wrap:wrap}
+.tab{flex:1;min-width:16%;text-align:center;padding:8px 0;font-size:11px;color:#9aa4b2;cursor:pointer}
+.tab.active{color:#8fd4ff}.tab .icon{font-size:18px;display:block;margin-bottom:2px}
+.page{display:none}.page.active{display:block}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid #2a2d35;white-space:nowrap}
+th{color:#9aa4b2;font-weight:normal;font-size:11px}
+.row{display:flex;gap:8px;align-items:center}.row>div{flex:1;min-width:0}
+#log,#json{background:#111;border-radius:8px;padding:8px;font-family:monospace;
+     font-size:12px;height:55vh;overflow:auto;white-space:pre-wrap;color:#9fd49f}
+.muted{color:#9aa4b2;font-size:12px}
+.wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+
+<div class="page active" id="page-status">
+  <div class="card">
+    <div class="row">
+      <div><span id="core-badge" class="badge err">未运行</span></div>
+      <div style="text-align:right">
+        <button class="btn ok small" onclick="ctl('start')">启动</button>
+        <button class="btn danger small" onclick="ctl('stop')">停止</button>
+        <button class="btn small" onclick="ctl('restart')">重启</button>
+      </div>
+    </div>
+    <div class="muted" id="core-argv" style="margin-top:8px;word-break:break-all"></div>
+  </div>
+  <h2>节点</h2><div class="card wrap"><table id="t-node"></table></div>
+  <h2>对端 (peer)</h2><div class="card wrap"><table id="t-peer"></table></div>
+</div>
+
+<div class="page" id="page-route">
+  <h2>路由</h2><div class="card wrap"><table id="t-route"></table></div>
+  <h2>连接器</h2><div class="card wrap"><table id="t-connector"></table></div>
+</div>
+
+<div class="page" id="page-forward">
+  <h2>端口转发</h2><div class="card wrap"><table id="t-portfwd"></table></div>
+  <h2>映射监听</h2><div class="card wrap"><table id="t-mapped"></table></div>
+  <h2>VPN Portal (WireGuard)</h2><div class="card wrap"><table id="t-vpnportal"></table></div>
+</div>
+
+<div class="page" id="page-sec">
+  <h2>ACL</h2><div class="card wrap"><table id="t-acl"></table></div>
+  <h2>白名单</h2><div class="card wrap"><table id="t-whitelist"></table></div>
+  <h2>统计</h2><div class="card wrap"><table id="t-stats"></table></div>
+</div>
+
+<div class="page" id="page-logs">
+  <h2>日志</h2>
+  <div class="card"><button class="btn small" onclick="refreshLogs()">刷新</button>
+    <button class="btn small" onclick="document.getElementById('auto-log').checked=!document.getElementById('auto-log').checked">自动</button>
+    <label style="display:inline;margin-left:8px"><input type="checkbox" id="auto-log" style="width:auto" checked> 每 3s</label>
+  </div>
+  <div class="card"><div id="log"></div></div>
+</div>
+
+<div class="page" id="page-settings">
+  <h2>网络配置</h2>
+  <div class="card">
+    <label>网络名</label><input id="c-network_name">
+    <label>网络密钥</label><input id="c-network_secret">
+    <label>初始节点 (peer)</label><input id="c-peer">
+    <label>虚拟 IPv4</label><input id="c-ipv4">
+    <label>no-tun（免 root，仅转发/被访问）</label>
+    <select id="c-no_tun"><option value="true">true</option><option value="false">false</option></select>
+    <label>打洞强度 (punch-intensity)</label>
+    <select id="c-punch_intensity">
+      <option value="conservative">conservative 保守</option>
+      <option value="balanced">balanced 默认</option>
+      <option value="aggressive">aggressive 激进</option>
+    </select>
+    <div style="margin-top:12px">
+      <button class="btn" onclick="saveConfig()">保存</button>
+      <button class="btn ok" onclick="saveConfig(true)">保存并重启</button>
+    </div>
+  </div>
+  <div class="card"><button class="btn small" onclick="showRaw('node');">原始 node JSON</button>
+    <button class="btn small" onclick="showRaw('route');">原始 route JSON</button></div>
+  <div class="card"><div id="json"></div></div>
+</div>
+
+<div class="tabbar">
+  <div class="tab active" data-page="status"><span class="icon">📊</span>状态</div>
+  <div class="tab" data-page="route"><span class="icon">🛰️</span>路由</div>
+  <div class="tab" data-page="forward"><span class="icon">🔀</span>转发</div>
+  <div class="tab" data-page="sec"><span class="icon">🔒</span>安全</div>
+  <div class="tab" data-page="logs"><span class="icon">📜</span>日志</div>
+  <div class="tab" data-page="settings"><span class="icon">⚙️</span>设置</div>
+</div>
+
+<script>
+const api = (p, o) => fetch('/api/' + p, o).then(r => r.json());
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  document.getElementById('page-' + t.dataset.page).classList.add('active');
+});
+
+function esc(v){ if(v===null||v===undefined) return ''; if(typeof v==='object') return JSON.stringify(v); return String(v); }
+function renderTable(id, rows, cols){
+  const t = document.getElementById(id);
+  if(!rows || !rows.length){ t.innerHTML = '<tr><td class="muted">（空）</td></tr>'; return; }
+  if(!cols) cols = Object.keys(rows[0]);
+  let h = '<tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>';
+  for(const r of rows) h += '<tr>' + cols.map(c => '<td>' + esc(r[c]) + '</td>').join('') + '</tr>';
+  t.innerHTML = h;
+}
+function asArray(d){ if(Array.isArray(d)) return d; if(d && Array.isArray(d.data)) return d.data; if(d && Array.isArray(d.peers)) return d.peers; if(d && typeof d==='object'){ const k=Object.keys(d); if(k.length===0) return []; return [d]; } return d?[d]:[]; }
+
+async function cliJson(cmd){ const r = await api('cli?cmd=' + encodeURIComponent(cmd)); if(!r.ok) throw new Error(r.error||'cli fail'); return r.data; }
+
+async function refreshStatus(){
+  const s = await api('status');
+  const b = document.getElementById('core-badge');
+  b.textContent = s.running ? ('运行中 pid ' + s.pid) : '未运行';
+  b.className = 'badge ' + (s.running ? 'ok' : 'err');
+  document.getElementById('core-argv').textContent = (s.argv||[]).join(' ');
+  if(!s.running){ renderTable('t-node', []); renderTable('t-peer', []); return; }
+  try{ const n = await cliJson('node'); renderTable('t-node', asArray(n && n.info ? n.info : n)); }catch(e){ renderTable('t-node',[{error:String(e)}]); }
+  try{ const p = await cliJson('peer'); renderTable('t-peer', asArray(p)); }catch(e){ renderTable('t-peer',[{error:String(e)}]); }
+}
+async function refreshRoute(){
+  try{ renderTable('t-route', asArray(await cliJson('route'))); }catch(e){ renderTable('t-route',[{error:String(e)}]); }
+  try{ renderTable('t-connector', asArray(await cliJson('connector'))); }catch(e){ renderTable('t-connector',[{error:String(e)}]); }
+}
+async function refreshForward(){
+  try{ renderTable('t-portfwd', asArray(await cliJson('port-forward'))); }catch(e){ renderTable('t-portfwd',[{error:String(e)}]); }
+  try{ renderTable('t-mapped', asArray(await cliJson('mapped-listener'))); }catch(e){ renderTable('t-mapped',[{error:String(e)}]); }
+  try{ renderTable('t-vpnportal', asArray(await cliJson('vpn-portal'))); }catch(e){ renderTable('t-vpnportal',[{error:String(e)}]); }
+}
+async function refreshSec(){
+  try{ renderTable('t-acl', asArray(await cliJson('acl'))); }catch(e){ renderTable('t-acl',[{error:String(e)}]); }
+  try{ renderTable('t-whitelist', asArray(await cliJson('whitelist'))); }catch(e){ renderTable('t-whitelist',[{error:String(e)}]); }
+  try{ renderTable('t-stats', asArray(await cliJson('stats'))); }catch(e){ renderTable('t-stats',[{error:String(e)}]); }
+}
+async function refreshLogs(){
+  const t = await api('logs?n=300');
+  const el = document.getElementById('log'); el.textContent = typeof t==='string'?t:JSON.stringify(t);
+  el.scrollTop = el.scrollHeight;
+}
+async function showRaw(cmd){
+  try{ document.getElementById('json').textContent = JSON.stringify(await cliJson(cmd), null, 2); }
+  catch(e){ document.getElementById('json').textContent = String(e); }
+}
+async function ctl(action){
+  const r = await api('control', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action})});
+  if(!r.ok) alert('失败: ' + (r.error||JSON.stringify(r)));
+  setTimeout(refreshStatus, 1200);
+}
+async function loadConfig(){
+  const s = await api('status');
+  const c = s.config || {};
+  for(const k of ['network_name','network_secret','peer','ipv4']){ const el=document.getElementById('c-'+k); if(el) el.value = c[k]||''; }
+  document.getElementById('c-no_tun').value = (c.no_tun===false?'false':'true');
+  document.getElementById('c-punch_intensity').value = c.punch_intensity||'balanced';
+}
+async function saveConfig(restart){
+  const body = {};
+  for(const k of ['network_name','network_secret','peer','ipv4']){ body[k] = document.getElementById('c-'+k).value; }
+  body.no_tun = document.getElementById('c-no_tun').value === 'true';
+  body.punch_intensity = document.getElementById('c-punch_intensity').value;
+  await api('config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  if(restart) await ctl('restart');
+}
+
+// 轮询
+let lastPage = 'status';
+setInterval(() => {
+  const active = document.querySelector('.tab.active').dataset.page;
+  if(active==='status') refreshStatus();
+  else if(active==='route') refreshRoute();
+  else if(active==='forward') refreshForward();
+  else if(active==='sec') refreshSec();
+}, 4000);
+setInterval(() => { if(document.getElementById('auto-log').checked) refreshLogs(); }, 3000);
+
+(async () => { await loadConfig(); await refreshStatus(); refreshLogs(); })();
+</script>
+</body>
+</html>
