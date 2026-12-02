@@ -8,6 +8,10 @@ pub enum UdpPunchClientMethod {
     ConeToCone,
     SymToCone,
     EasySymToEasySym,
+    /// Both sides are endpoint-dependent (symmetric) and cannot exchange a
+    /// stable mapping: probe a bounded birthday window against the peer's
+    /// freshly advertised base.
+    SymToSym,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,16 +122,20 @@ impl UdpNatType {
                 UdpPunchClientMethod::ConeToCone
             }
         } else if self.is_easy_sym() {
-            if other.is_hard_sym() {
-                UdpPunchClientMethod::None
-            } else if other.is_easy_sym() {
+            if other.is_easy_sym() {
                 UdpPunchClientMethod::EasySymToEasySym
+            } else if other.is_hard_sym() {
+                // Both destinations are endpoint-dependent; probe a bounded
+                // birthday window against the peer's fresh mapping base.
+                UdpPunchClientMethod::SymToSym
             } else {
                 UdpPunchClientMethod::SymToCone
             }
         } else if self.is_hard_sym() {
-            if other.is_sym() {
-                UdpPunchClientMethod::None
+            if other.is_hard_sym() {
+                UdpPunchClientMethod::SymToSym
+            } else if other.is_easy_sym() {
+                UdpPunchClientMethod::SymToSym
             } else {
                 UdpPunchClientMethod::SymToCone
             }
@@ -146,7 +154,9 @@ impl UdpNatType {
         match self.get_punch_hole_method(other, disable_sym_hole_punching) {
             UdpPunchClientMethod::None => false,
             UdpPunchClientMethod::ConeToCone | UdpPunchClientMethod::SymToCone => true,
-            UdpPunchClientMethod::EasySymToEasySym => my_peer_id < dst_peer_id,
+            UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => {
+                my_peer_id < dst_peer_id
+            }
         }
     }
 }
@@ -259,7 +269,15 @@ mod tests {
         );
         assert_eq!(
             easy_sym.get_punch_hole_method(hard_sym, false),
-            UdpPunchClientMethod::None
+            UdpPunchClientMethod::SymToSym
+        );
+        assert_eq!(
+            hard_sym.get_punch_hole_method(easy_sym, false),
+            UdpPunchClientMethod::SymToSym
+        );
+        assert_eq!(
+            hard_sym.get_punch_hole_method(hard_sym, false),
+            UdpPunchClientMethod::SymToSym
         );
         assert_eq!(
             hard_sym.get_punch_hole_method(unknown, false),
@@ -297,5 +315,42 @@ mod tests {
 
         assert!(easy_sym.can_punch_hole_as_client(easy_sym, 1, 2, false));
         assert!(!easy_sym.can_punch_hole_as_client(easy_sym, 2, 1, false));
+    }
+
+    #[test]
+    fn both_symmetric_combos_use_sym_to_sym_and_lower_peer_id() {
+        let hard_sym = nat(NatType::Symmetric);
+        let easy_inc = nat(NatType::SymmetricEasyInc);
+        let easy_dec = nat(NatType::SymmetricEasyDec);
+
+        // easy<->hard and hard<->hard are now attempted (was None).
+        assert_eq!(
+            easy_inc.get_punch_hole_method(hard_sym, false),
+            UdpPunchClientMethod::SymToSym
+        );
+        assert_eq!(
+            hard_sym.get_punch_hole_method(easy_dec, false),
+            UdpPunchClientMethod::SymToSym
+        );
+        assert_eq!(
+            hard_sym.get_punch_hole_method(hard_sym, false),
+            UdpPunchClientMethod::SymToSym
+        );
+
+        // Only the lower peer id initiates, so both sides do not drive the
+        // shared listener at once.
+        assert!(hard_sym.can_punch_hole_as_client(hard_sym, 7, 9, false));
+        assert!(!hard_sym.can_punch_hole_as_client(hard_sym, 9, 7, false));
+    }
+
+    #[test]
+    fn unknown_peer_still_skips_symmetric_target() {
+        // We only probe a peer whose type we know; unknown stays conservative.
+        let unknown = nat(NatType::Unknown);
+        let hard_sym = nat(NatType::Symmetric);
+        assert_eq!(
+            unknown.get_punch_hole_method(hard_sym, false),
+            UdpPunchClientMethod::None
+        );
     }
 }

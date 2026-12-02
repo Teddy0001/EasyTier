@@ -264,7 +264,6 @@ where
             BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
         let mut round = 0;
         let mut port_idx = rand::random();
-
         loop {
             backoff.sleep_for_next_backoff().await;
 
@@ -286,6 +285,50 @@ where
                 if self.should_skip_blacklisted(task_info.dst_peer_id) {
                     break;
                 }
+            }
+
+            let ret = {
+                let _lock = self.sym_punch_lock.lock().await;
+                self.sym_to_cone_client
+                    .do_hole_punching(
+                        task_info.dst_peer_id,
+                        round,
+                        &mut port_idx,
+                        task_info.my_nat_type,
+                    )
+                    .await
+            };
+            let ret = self.map_client_result(task_info.dst_peer_id, ret);
+
+            if self
+                .handle_punch_result(ret, Some(&mut backoff), Some(&mut round))
+                .await
+            {
+                break;
+            }
+        }
+
+        Ok(())
+    }
+
+    #[tracing::instrument(skip(self))]
+    async fn sym_to_sym(self: Arc<Self>, task_info: UdpPunchTaskInfo) -> Result<(), Error> {
+        // Both endpoints are sym/NAT4, so neither side can hand over a stable
+        // mapping. Each side opens a large socket array and sends to a wide
+        // random set of the peer's ports (the same bounded birthday sweep the
+        // SymToCone client already runs when the peer is hard-symmetric).
+        // Only the lower peer id runs the task, so the shared RPC-held listener
+        // is not driven from both sides at once.
+        let mut backoff =
+            BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
+        let mut round = 0;
+        let mut port_idx = rand::random();
+
+        loop {
+            backoff.sleep_for_next_backoff().await;
+
+            if self.should_skip_blacklisted(task_info.dst_peer_id) {
+                break;
             }
 
             let ret = {
@@ -449,6 +492,7 @@ where
             UdpPunchClientMethod::ConeToCone => tokio::spawn(data.cone_to_cone(item)),
             UdpPunchClientMethod::SymToCone => tokio::spawn(data.sym_to_cone(item)),
             UdpPunchClientMethod::EasySymToEasySym => tokio::spawn(data.both_easy_sym(item)),
+            UdpPunchClientMethod::SymToSym => tokio::spawn(data.sym_to_sym(item)),
             _ => unreachable!(),
         }
     }

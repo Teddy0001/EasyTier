@@ -4,12 +4,12 @@
 
 ## 代码移植（进行中）
 
-- [ ] **T1** 量级旋钮：常量组 + `punch_intensity` 预设（conservative/balanced/aggressive，默认 balanced）
-- [ ] **T2** HardSym↔HardSym（默认开，失败回落 relay）
-      - [ ] `common.rs` 枚举 + 决策矩阵（两个对称 `None` → 新方法）
-      - [ ] `connector.rs:445` 分发臂
-      - [ ] `runtime.rs` / `rpc.rs` / `server.rs` 新增协调 RPC（两端 impl）
-      - [ ] 新增 `udp/hard_hard.rs`（有界生日 256 + 端口洗牌）
+- [x] **T1** 量级旋钮：常量组 + `punch_intensity` 预设（conservative/balanced/aggressive，默认 balanced）—— `8dd2d945`
+- [x] **T2** HardSym↔HardSym（默认开，失败回落 relay）—— 见下（决策矩阵 + 分发 + sym_to_sym）
+      - [x] `common.rs` 枚举 `SymToSym` + 决策矩阵（easy↔hard、hard↔hard 由 `None` → `SymToSym`）
+      - [x] `connector.rs` 分发臂 + `sym_to_sym`（复用随机扫描，低 peer_id 发起）
+      - [ ] ~~新协调 RPC~~（复用现有 listener/扫描机制，无需新 RPC）
+      - [ ] `udp/hard_hard.rs` 独立状态机（暂缓，先用复用方案验证）
 - [ ] **T3** rendezvous 同步开火（复用 peer RPC RTT）
 - [ ] **T4** 判型三维：`NatCapabilities` + 移植 `detection`/`traversal`（不动 proto `NatType`）
 - [ ] **T6** 收尾：`docs/progress.md` + CHANGELOG 汇总
