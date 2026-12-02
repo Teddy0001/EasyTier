@@ -1,0 +1,40 @@
+# CHANGELOG（相对基线 `origin/main` = `dbd665d2`）
+
+分支：`feat/p2wlan-punch`
+
+## 新增能力
+
+| 任务 | 提交 | 内容 |
+|---|---|---|
+| T1 | `8dd2d945` | **可调打洞强度**：`PunchTuning` 三档预设（conservative / **balanced 默认** / aggressive）+ 进程级 `PunchIntensity`。默认 = 历史 EasyTier 数值，行为不变。 |
+| T2 | `005c2da9` | **双对称可打**：`UdpPunchClientMethod::SymToSym`；`easy↔hard`、`hard↔hard` 由 `None`（放弃）→ 有界随机扫描；低 peer_id 发起。开关复用现有 `disable_sym_hole_punching`（默认关=允许）。 |
+| T3 | `f163c723` | **rendezvous 同步开火**：`SendPunchPacketHardSymRequest.start_delay_ms`（可选，缺省 0=旧行为）；两端按共享 lead 对齐发送窗口（balanced 300ms）。 |
+| T4 | `f163c723` | **RFC 4787 三维判型**：`NatCapabilities { mapping, filtering, allocation }`，从现有 `NatType` 推导（不新增探测、**不动线上 `NatType`**）；决策点输出诊断。 |
+| — | `05b3660f` | **自适应端口预测器**（P2WLAN 移植）：步长 EWMA + 反向检测，接入 `BothEasySym`，跨轮持久。 |
+| — | `18a18864` | `BothEasySym` 由 ±20 单点 → 外扩交织窗口扫描。 |
+| — | `e067c71b` | `EasySym→Cone` 扫描宽度 50 → 256；扫描函数提到公共模块。 |
+
+## 工程/回归设施
+
+| 提交 | 内容 |
+|---|---|
+| `2896c2ce` | `punch-fusion/`：docs + test 清单 + 回归脚本 |
+| `736d90a8` | 回归结果记录 + 脚本路径修正 |
+| `72d8d3f0` | 执行计划 |
+| (T1/T2) | `net-regression.sh` 手机进程保活（PRoot 断连回收后台进程） |
+
+## 明确未改动（避免回归）
+
+TCP 打洞、IPv6、UPnP/NAT-PMP、`peers/`、`gateway/`、native 层、proto `NatType` 枚举与线上格式。
+
+## 兼容性
+
+- T3 的 `start_delay_ms` 为 proto3 `optional`：旧对端不支持时缺省=0，即**立即开火**（旧行为）。
+- T1/T2/T4 不改变默认行为：默认强度=历史值；`SymToSym` 仅在双方均为对称时启用，失败仍回落 relay。
+- T4 的 `NatCapabilities` 是内部诊断结构，不上线。
+
+## 已知盲区（待环境）
+
+- **双端对称真机实测**（hard↔hard / easy↔easy 成功率、耗时、发包量）——需两台对称端。
+- IPv6 直连实测。
+- 随机硬对称 + 运营商掐 UDP 的 fallback 验证（预期 relay）。
