@@ -151,6 +151,58 @@ impl UdpNatType {
     }
 }
 
+/// Radius of the symmetric-NAT port scan used when a peer has advertised its
+/// fresh mapping base over signaling (both-easy-sym and easy-sym-to-cone).
+///
+/// The legacy behavior probed a single `base +/- DST_PORT_OFFSET` point (or a
+/// fixed 50-wide window), assuming an allocation step of 1 and no skipped
+/// ports. A real allocator may step by more than one (e.g. `+= 2`) or skip
+/// ports taken by other flows, so the actual mapping drifts away from the
+/// exchanged base. Scanning a window around the base tolerates both.
+pub const EASY_SYM_SCAN_WINDOW: u16 = 256;
+
+/// Candidate ports probed per 100ms tick to bound the burst size on the wire.
+pub const EASY_SYM_SCAN_PORTS_PER_TICK: usize = 24;
+
+/// Build the outward-interleaved port scan list around `base`, in the peer's
+/// allocation direction. The base itself is always the first candidate, so a
+/// correct single-point guess still wins immediately; the expected direction
+/// is tried first at each distance, and ports are deduplicated/bounded to
+/// `1..=65535`.
+pub fn easy_sym_scan_ports(base: u16, peer_is_incremental: bool) -> Vec<u16> {
+    easy_sym_scan_ports_with_window(base, peer_is_incremental, EASY_SYM_SCAN_WINDOW)
+}
+
+/// Same as [`easy_sym_scan_ports`] but with an explicit scan radius. Callers
+/// that used to scan a wider fixed range can pass the larger of the two so
+/// behavior only widens.
+pub fn easy_sym_scan_ports_with_window(
+    base: u16,
+    peer_is_incremental: bool,
+    window: u16,
+) -> Vec<u16> {
+    let mut out = Vec::with_capacity(window as usize * 2 + 1);
+    out.push(base);
+    for d in 1..=window {
+        let expected = if peer_is_incremental {
+            base.saturating_add(d)
+        } else {
+            base.saturating_sub(d).max(1)
+        };
+        let opposite = if peer_is_incremental {
+            base.saturating_sub(d).max(1)
+        } else {
+            base.saturating_add(d)
+        };
+        for cand in [expected, opposite] {
+            if cand >= 1 && !out.contains(&cand) {
+                out.push(cand);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

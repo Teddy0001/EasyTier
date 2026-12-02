@@ -48,46 +48,7 @@ pub fn apply_peer_easy_sym_port_offset(base_port: u16, peer_is_incremental: bool
     }
 }
 
-/// Radius of the symmetric-NAT port scan used when both peers are
-/// easy-symmetric and have exchanged their fresh mapping base over signaling.
-///
-/// The legacy behavior probed a single `base +/- DST_PORT_OFFSET` point, which
-/// assumes an allocation step of 1 and no skipped ports. A real allocator may
-/// step by more than one (e.g. `+= 2`) or skip ports taken by other flows, so
-/// the actual mapping drifts away from the exchanged base. Scanning a window
-/// around the base tolerates both; candidates are interleaved outward so the
-/// nearest (most likely) ports are tried first.
-const EASY_SYM_SCAN_WINDOW: u16 = 256;
-
-/// Candidate ports probed per 100ms tick to bound the burst size on the wire.
-const EASY_SYM_SCAN_PORTS_PER_TICK: usize = 24;
-
-/// Build the outward-interleaved port scan list around `base`, in the peer's
-/// allocation direction. The peer's expected direction is tried first at each
-/// distance, and `base` itself is always included first so behavior degrades
-/// to a single-point probe when `base` is already correct.
-pub fn easy_sym_scan_ports(base: u16, peer_is_incremental: bool) -> Vec<u16> {
-    let mut out = Vec::with_capacity(EASY_SYM_SCAN_WINDOW as usize * 2 + 1);
-    out.push(base);
-    for d in 1..=EASY_SYM_SCAN_WINDOW {
-        let expected = if peer_is_incremental {
-            base.saturating_add(d)
-        } else {
-            base.saturating_sub(d).max(1)
-        };
-        let opposite = if peer_is_incremental {
-            base.saturating_sub(d).max(1)
-        } else {
-            base.saturating_add(d)
-        };
-        for cand in [expected, opposite] {
-            if cand >= 1 && !out.contains(&cand) {
-                out.push(cand);
-            }
-        }
-    }
-    out
-}
+use super::common::{EASY_SYM_SCAN_PORTS_PER_TICK, EASY_SYM_SCAN_WINDOW, easy_sym_scan_ports};
 
 #[tracing::instrument(skip(runtime, signaling), fields(dst_peer_id), err)]
 pub async fn punch_cone_to_cone<R, S>(
@@ -300,7 +261,7 @@ where
             public_ips,
             transaction_id: tid,
             base_port_num: base_port_for_easy_sym.unwrap() as u32,
-            max_port_num: 50,
+            max_port_num: EASY_SYM_SCAN_WINDOW as u32,
             is_incremental: inc,
         };
         tracing::debug!(?req, "send punch packet for easy sym start");
@@ -1124,7 +1085,7 @@ mod tests {
         );
         assert_eq!(req.public_ips, vec![Ipv4Addr::new(127, 0, 0, 1)]);
         assert_eq!(req.base_port_num, 10000);
-        assert_eq!(req.max_port_num, 50);
+        assert_eq!(req.max_port_num, EASY_SYM_SCAN_WINDOW as u32);
         assert!(req.is_incremental);
 
         let hard_requests = signaling.hard_requests.lock().await;
