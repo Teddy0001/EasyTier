@@ -21,10 +21,11 @@ use crate::{
 use crate::connectivity::hole_punch::policy::BackOff;
 
 use super::{
-    BLACKLIST_TIMEOUT_SEC, PunchTuning, UdpBothEasySymPunchClient, UdpHolePunchClientError,
-    UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignaling, UdpHolePunchTransportSink,
-    UdpNatType, UdpPunchClientMethod, UdpPunchSocket, UdpPunchTaskInfo, UdpSymToConePunchClient,
-    collect_udp_punch_tasks, punch_cone_to_cone, should_blacklist_signal_error,
+    BLACKLIST_TIMEOUT_SEC, NatCapabilities, PunchTuning, UdpBothEasySymPunchClient,
+    UdpHolePunchClientError, UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignaling,
+    UdpHolePunchTransportSink, UdpNatType, UdpPunchClientMethod, UdpPunchSocket, UdpPunchTaskInfo,
+    UdpSymToConePunchClient, collect_udp_punch_tasks, punch_cone_to_cone,
+    should_blacklist_signal_error,
 };
 
 #[derive(Clone, Default)]
@@ -488,6 +489,17 @@ where
         let punch_method = item
             .my_nat_type
             .get_punch_hole_method(item.dst_nat_type, disable_sym_hole_punching);
+        // Record the RFC 4787 axes for diagnostics; strategy selection stays on
+        // the existing method matrix (behavior-neutral).
+        let my_caps = NatCapabilities::from_nat_type(item.my_nat_type.into());
+        let peer_caps = NatCapabilities::from_nat_type(item.dst_nat_type.into());
+        tracing::debug!(
+            dst_peer_id = ?item.dst_peer_id,
+            ?punch_method,
+            my = %my_caps.label(),
+            peer = %peer_caps.label(),
+            "udp punch capabilities"
+        );
         match punch_method {
             UdpPunchClientMethod::ConeToCone => tokio::spawn(data.cone_to_cone(item)),
             UdpPunchClientMethod::SymToCone => tokio::spawn(data.sym_to_cone(item)),

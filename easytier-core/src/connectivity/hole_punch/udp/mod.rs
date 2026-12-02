@@ -2,6 +2,7 @@ mod binding;
 mod client;
 mod common;
 mod connector;
+mod nat_caps;
 mod predict;
 mod punch_listener;
 mod rpc;
@@ -17,6 +18,7 @@ pub(crate) use client::{
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
 pub(crate) use predict::LearnedPortPredictor;
+pub use nat_caps::{AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities};
 pub use tuning::{PunchIntensity, PunchTuning};
 pub(crate) use connector::{UdpHolePunchConnector, UdpSymPunchLock};
 pub(crate) use punch_listener::{

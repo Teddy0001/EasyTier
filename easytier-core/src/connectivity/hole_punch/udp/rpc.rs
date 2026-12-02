@@ -108,6 +108,7 @@ fn hard_symmetric_request_to_rpc(request: SendPunchPacketHardSym) -> SendPunchPa
         transaction_id: request.transaction_id,
         port_index: request.port_index,
         round: request.round,
+        start_delay_ms: Some(request.start_delay_ms),
     }
 }
 
@@ -396,6 +397,7 @@ fn hard_symmetric_request_from_rpc(
         transaction_id: input.transaction_id,
         port_index: input.port_index,
         round: input.round,
+        start_delay_ms: input.start_delay_ms.unwrap_or(0),
     })
 }
 
@@ -696,6 +698,7 @@ mod tests {
             transaction_id: 13,
             port_index: 17,
             round: 19,
+            start_delay_ms: 250,
         };
 
         let rpc = hard_symmetric_request_to_rpc(request.clone());
@@ -714,7 +717,26 @@ mod tests {
         assert_eq!(rpc.transaction_id, 13);
         assert_eq!(rpc.port_index, 17);
         assert_eq!(rpc.round, 19);
+        assert_eq!(rpc.start_delay_ms, Some(250));
         assert_eq!(hard_symmetric_request_from_rpc(rpc).unwrap(), request);
+    }
+
+    #[test]
+    fn hard_symmetric_start_delay_defaults_to_zero_when_absent() {
+        // Older peers omit the field; it must decode as "start immediately".
+        let mut rpc = hard_symmetric_request_to_rpc(SendPunchPacketHardSym {
+            listener_mapped_addr: "198.51.100.9:31009".parse().unwrap(),
+            public_ips: vec![Ipv4Addr::new(203, 0, 113, 9)],
+            transaction_id: 1,
+            port_index: 0,
+            round: 1,
+            start_delay_ms: 0,
+        });
+        rpc.start_delay_ms = None;
+        assert_eq!(
+            hard_symmetric_request_from_rpc(rpc).unwrap().start_delay_ms,
+            0
+        );
     }
 
     #[test]

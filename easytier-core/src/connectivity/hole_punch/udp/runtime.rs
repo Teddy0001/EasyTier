@@ -118,6 +118,9 @@ pub struct SendPunchPacketHardSym {
     pub transaction_id: u32,
     pub port_index: u32,
     pub round: u32,
+    /// Rendezvous lead: both endpoints wait this long before scanning so their
+    /// send windows overlap. 0 means start immediately (legacy behavior).
+    pub start_delay_ms: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

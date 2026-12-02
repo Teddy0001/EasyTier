@@ -290,6 +290,7 @@ where
         tid: u32,
         round: u32,
         port_index: u32,
+        start_delay_ms: u32,
     ) -> Option<u32> {
         let req = SendPunchPacketHardSym {
             listener_mapped_addr: remote_mapped_addr,
@@ -297,6 +298,7 @@ where
             transaction_id: tid,
             round,
             port_index,
+            start_delay_ms,
         };
         tracing::debug!(?req, "send punch packet for hard sym start");
         match signaling.send_punch_packet_hard_sym(dst_peer_id, req).await {
@@ -441,6 +443,7 @@ where
                 tid,
                 round,
                 port_index,
+                self.tuning.rendezvous_lead_ms,
             )));
         let ret_socket = self
             .check_hole_punch_result(&udp_array, &packet, tid, remote_mapped_addr, &punch_task)

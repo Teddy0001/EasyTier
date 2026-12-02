@@ -249,6 +249,17 @@ where
 
         let last_port_index = request.port_index as usize;
         let round = request.round.max(1);
+        // Rendezvous lead: the requester starts immediately; the responder waits
+        // this lead so both send windows overlap. Both sides run the same sweep,
+        // so a few hundred ms of alignment materially widens the intersection.
+        if request.start_delay_ms > 0 {
+            crate::foundation::time::sleep(if request.start_delay_ms > 5000 {
+                std::time::Duration::from_millis(5000)
+            } else {
+                std::time::Duration::from_millis(request.start_delay_ms as u64)
+            })
+            .await;
+        }
         let mut max_k2: u32 =
             rand::thread_rng().gen_range(self.tuning.hard_sym_scan_min..self.tuning.hard_sym_scan_max);
         if round > 2 {

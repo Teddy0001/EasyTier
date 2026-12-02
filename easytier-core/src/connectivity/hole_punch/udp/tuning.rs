@@ -38,6 +38,9 @@ pub struct PunchTuning {
     pub hard_sym_scan_min: u32,
     /// Inclusive upper bound of the random hard-symmetric ports-per-round range.
     pub hard_sym_scan_max: u32,
+    /// Rendezvous lead: how long the responder waits before scanning so the two
+    /// sides' send windows overlap (both-symmetric only). 0 disables the wait.
+    pub rendezvous_lead_ms: u32,
 }
 
 impl PunchTuning {
@@ -52,6 +55,7 @@ impl PunchTuning {
             max_k1_for_random_hard_sym: 180,
             hard_sym_scan_min: 600,
             hard_sym_scan_max: 800,
+            rendezvous_lead_ms: 300,
         }
     }
 
@@ -66,6 +70,7 @@ impl PunchTuning {
             max_k1_for_random_hard_sym: 120,
             hard_sym_scan_min: 300,
             hard_sym_scan_max: 500,
+            rendezvous_lead_ms: 150,
         }
     }
 
@@ -80,6 +85,7 @@ impl PunchTuning {
             max_k1_for_random_hard_sym: 300,
             hard_sym_scan_min: 1000,
             hard_sym_scan_max: 1200,
+            rendezvous_lead_ms: 500,
         }
     }
 
@@ -179,5 +185,18 @@ mod tests {
         assert_eq!(t.easy_sym_scan_ports_per_tick, 24);
         assert_eq!(t.max_k1_for_random_hard_sym, 180);
         assert_eq!((t.hard_sym_scan_min, t.hard_sym_scan_max), (600, 800));
+    }
+
+    #[test]
+    fn rendezvous_lead_is_bounded_and_present() {
+        for t in [
+            PunchTuning::conservative(),
+            PunchTuning::balanced(),
+            PunchTuning::aggressive(),
+        ] {
+            // A rendezvous lead exists but never approaches the 5s server cap.
+            assert!(t.rendezvous_lead_ms > 0);
+            assert!(t.rendezvous_lead_ms <= 1000);
+        }
     }
 }
