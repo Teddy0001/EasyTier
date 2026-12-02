@@ -8,13 +8,13 @@
 - [x] **T2** HardSym↔HardSym：决策矩阵 `SymToSym` + 分发 + `sym_to_sym`（复用随机扫描，低 peer_id 发起）—— `005c2da9`
 - [x] **T3** rendezvous 同步开火：`SendPunchPacketHardSym` 加 `start_delay_ms`（两端共享 lead）—— `f163c723`
 - [x] **T4** 判型三维：`NatCapabilities`（mapping/filtering/allocation），从现有 `NatType` 推导，不动 proto —— `f163c723`
-- [ ] **T6** 收尾：`docs/progress.md` + CHANGELOG 汇总
+- [x] **T6** 收尾：`docs/progress.md` + CHANGELOG 汇总 —— `e42c77c3`
 
 ## 每项固定验收门
 
 - [x] T1/T2/T3/T4：`regression.sh`（A/B：静态+单测）通过
 - [x] 交叉编译 aarch64-musl；x86_64（最终构建）
-- [ ] 最终 `net-regression.sh`（D1 硬门 + D2 尽力）—— 验收前跑
+- [x] 最终 `net-regression.sh`：D1 硬门 5/5 ✅（D2 no-tun 环境性 WARN）
 - [x] `test/results.md` 记录
 
 ## 待环境（用户后续提供）
