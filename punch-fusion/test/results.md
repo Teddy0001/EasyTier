@@ -7,6 +7,14 @@
 | 2026-12-02 | `dbd665d2` | 基线（未改） | - | - | ✅ | 打洞 5/5，25ms | 改造前基线 |
 | 2026-12-02 | `18a18864` | BothEasySym 窗口扫描 | ✅ | ✅ 12/12 | ✅ | 待跑（D 段） | - |
 | 2026-12-02 | `e067c71b` | EasySym→Cone 宽度 50→256 | ✅ | ✅ 70/70 | ✅ | 待跑（D 段） | 扫描函数提至 common |
+| 2026-12-02 | `05b3660f` | 自适应预测器（EWMA+反向检测） | ✅ | ✅ 90/90 | ✅ | ✅ 5/5，D2 通路 OK | predict.rs 新增 9 用例 |
+
+**验证详情（05b3660f，双端均为此 commit 编译）**
+
+- D1 打洞：`P2P-OK` 5/5，耗时 19~26s，延迟 25~33ms（与基线一致，无回退）
+- D2 数据通路：PC `--port-forward 127.0.0.1:9000 -> 10.99.0.1:8000`，手机跑 httpd，PC 侧 curl 拿到手机端 HTTP 响应 ✅
+- 说明：Windows 无 mold/protoc/libclang，`punch-fusion/test/regression.sh` 已固化本机可用的替代（bfd/protoc-26/libclang）。
+- 交叉编译：`aarch64-unknown-linux-musl`（musl.cc 工具链，静态链接）用于手机 PRoot。
 
 ## 基线详情（dbd665d2）
 

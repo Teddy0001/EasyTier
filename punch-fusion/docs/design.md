@@ -25,6 +25,7 @@
 |---|---|---|
 | `18a18864` | `BothEasySym` 由 ±20 单点 → 外扩交织窗口扫描 | `udp/client.rs` |
 | `e067c71b` | `EasySym→Cone` 扫描宽度 50→256；扫描函数提至公共模块 | `udp/common.rs`, `udp/client.rs` |
+| `05b3660f` | **自适应预测器**（步长 EWMA + 反向检测）并接入 BothEasySym | `udp/predict.rs`, `udp/client.rs` |
 
 ## 关键改动点（源码定位）
 

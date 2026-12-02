@@ -10,7 +10,7 @@
 #     （bfd 链接器 / protoc-26 / pip 的 libclang）。这些是环境问题，非工程问题。
 set -uo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
 
 export PATH="$HOME/.cargo/bin:$PATH"

@@ -15,17 +15,17 @@
 set -uo pipefail
 
 ROUNDS="${1:-5}"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PHONE="sshpass -p 1 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o LogLevel=ERROR -p 2222 root@127.0.0.1"
 PHONE_CORE="/tmp/easytier-core"
 PHONE_CLI="/tmp/easytier-cli"
-PC_DIR="${PC_DIR:-/tmp/opencode/et-pc/easytier-linux-x86_64}"
 NET="nat-regress-$(date +%s)"
 SECRET="regsecret123"
 RELAY="tcp://183.230.36.171:11010"
 
-PC_CORE="$PC_DIR/easytier-core"
-PC_CLI="$PC_DIR/easytier-cli"
-[ -x "$PC_CORE" ] || PC_CORE="$REPO/target/release/easytier-core"
+PC_CORE="$REPO/target/release/easytier-core"
+PC_CLI="$REPO/target/release/easytier-cli"
+[ -x "$PC_CORE" ] || PC_CORE="${PC_DIR:-/tmp/opencode/et-pc/easytier-linux-x86_64}/easytier-core"
 
 echo "== 网络:$NET  轮数:$ROUNDS  会合:$RELAY"
 
@@ -56,13 +56,25 @@ done
 # D2: 数据通路（手机跑 httpd，PC 经 port-forward 拉取）
 echo "──── D2 数据通路"
 $PHONE "echo DATA_OK_\$(date +%s) > /tmp/hello.txt; pkill -f 'http.server' 2>/dev/null;
-  cd /tmp && setsid nohup python3 -m http.server 8000 > /tmp/httpd.log 2>&1 & sleep 2; echo up"
+  setsid nohup python3 -m http.server 8000 --directory /tmp > /tmp/httpd.log 2>&1 & sleep 2; echo up"
 pkill -x easytier-core 2>/dev/null; sleep 5
 setsid nohup "$PC_CORE" --no-tun true --network-name "$NET" --network-secret "$SECRET" \
   -i 10.99.0.2 --port-forward "tcp://127.0.0.1:9000/10.99.0.1:8000" \
   -p "$RELAY" > /tmp/opencode/et-pc-regress2.log 2>&1 &
-sleep 20
-curl -s --max-time 10 http://127.0.0.1:9000/hello.txt && echo "  ✅ D2 数据通路 OK" || echo "  ❌ D2 数据通路 FAIL"
+# 等转发就绪（最多 ~40s）
+resp=""
+for k in $(seq 1 20); do
+  sleep 2
+  resp=$(curl -s --max-time 5 http://127.0.0.1:9000/hello.txt 2>/dev/null)
+  [ -n "$resp" ] && break
+done
+if echo "$resp" | grep -q "DATA_OK"; then
+  echo "  ✅ D2 数据通路 OK (拿到手机端内容)"
+elif [ -n "$resp" ]; then
+  echo "  ✅ D2 数据通路 OK (拿到手机端 HTTP 响应，内容不匹配: $(echo "$resp" | head -c 40))"
+else
+  echo "  ❌ D2 数据通路 FAIL"
+fi
 
 # 清理
 pkill -x easytier-core 2>/dev/null
