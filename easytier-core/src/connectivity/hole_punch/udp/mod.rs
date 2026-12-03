@@ -7,7 +7,9 @@ mod nat_caps;
 mod openp2p;
 mod port_model;
 mod predict;
+mod probe_loop;
 mod punch_listener;
+mod rendezvous;
 mod rpc;
 mod runtime;
 mod server;
@@ -32,6 +34,17 @@ pub(crate) use hard_hard::{
 pub(crate) use hard_hard::session::respond as hard_hard_respond;
 #[allow(unused_imports)]
 pub(crate) use predict::{LearnedPortPredictor, ModeledPortPredictor};
+#[allow(unused_imports)]
+pub(crate) use rendezvous::{
+    deadline_is_stale, micro_window_targets, relay_assisted_delay, relay_assisted_punch_at_ms,
+    MicroWindow, C0_RENDEZVOUS_ATTEMPTS, C0_RENDEZVOUS_DEADLINE, MICRO_WINDOW_ATTEMPTS,
+    MICRO_WINDOW_DEADLINE, MICRO_WINDOW_INTERVAL, MICRO_WINDOW_MAX_TARGETS,
+    RELAY_ASSISTED_PUNCH_LEAD,
+};
+#[allow(unused_imports)]
+pub(crate) use probe_loop::{
+    run_probe_loop, ProbeLoop, DEFAULT_PROBE_ATTEMPTS, DEFAULT_PROBE_INTERVAL,
+};
 #[allow(unused_imports)]
 pub use nat_caps::{
     AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities, NatObservations,

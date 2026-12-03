@@ -542,6 +542,7 @@ where
             BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
         let mut round = 0;
         let mut port_idx = rand::random();
+        let cancellation = super::hard_hard::SessionCancellation::new();
 
         loop {
             backoff.sleep_for_next_backoff().await;
@@ -550,16 +551,30 @@ where
                 break;
             }
 
-            let ret = {
+            // One bounded sweep round under the fused Hard↔Hard deadline; a
+            // hang is attributed as DeadlineExceeded instead of stalling the
+            // task forever. The shared listener lock is held across the round.
+            let (outcome, ret) = {
                 let _lock = self.sym_punch_lock.lock().await;
-                self.sym_to_cone_client
-                    .do_hole_punching(
-                        task_info.dst_peer_id,
-                        round,
-                        &mut port_idx,
-                        task_info.my_nat_type,
-                    )
-                    .await
+                let client = &self.sym_to_cone_client;
+                let my_nat_type = task_info.my_nat_type;
+                let dst_peer_id = task_info.dst_peer_id;
+                super::hard_hard::run_bounded_send(
+                    &cancellation,
+                    super::hard_hard::HARD_HARD_SWEEP_DEADLINE,
+                    monotonic_now_ms(),
+                    None,
+                    || async {
+                        client
+                            .do_hole_punching(dst_peer_id, round, &mut port_idx, my_nat_type)
+                            .await
+                    },
+                )
+                .await
+            };
+            let ret = match (outcome, ret) {
+                (super::hard_hard::SessionOutcome::Completed, Some(result)) => result,
+                (outcome, _) => Err(anyhow::anyhow!("hard-hard sweep round {:?}", outcome).into()),
             };
             let ret = self.map_client_result(task_info.dst_peer_id, ret);
 
