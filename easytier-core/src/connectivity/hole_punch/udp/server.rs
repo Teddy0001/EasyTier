@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, PunchTuning, ReusableUdpPunchListener,
+    PunchTuning, ReusableUdpPunchListener,
     SelectPunchListener, SelectPunchListenerResponse, SendPunchPacketBothEasySym,
     SendPunchPacketBothEasySymResponse, SendPunchPacketCone, SendPunchPacketEasySym,
     SendPunchPacketHardSym, SendPunchPacketHardSymResponse, UdpHolePunchInbound,
@@ -572,7 +572,7 @@ where
 
             if should_create {
                 tracing::warn!(
-                    max_listeners = MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
+                    max_listeners = super::max_public_listeners(),
                     "creating udp hole punching listener"
                 );
                 match self.runtime.create_listener(prefer_port_mapping).await {
@@ -607,7 +607,7 @@ where
                     ?force_new_listener,
                     ?prefer_port_mapping,
                     listener_count,
-                    max_listeners = MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
+                    max_listeners = super::max_public_listeners(),
                     "no available udp hole punching listener with mapped address"
                 );
                 if should_retry_public_listener_selection(
@@ -628,7 +628,7 @@ where
                     ?force_new_listener,
                     ?prefer_port_mapping,
                     listener_count,
-                    max_listeners = MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
+                    max_listeners = super::max_public_listeners(),
                     "selected udp hole punching listener is not reusable"
                 );
                 return None;

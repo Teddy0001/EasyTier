@@ -1,8 +1,27 @@
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use quanta::Instant;
 
-pub const MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS: usize = 4;
+/// Default cap on concurrently held public UDP punch listeners.
+pub const DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS: usize = 4;
+
+/// Historical name kept for callers; the live value is [`max_public_listeners`].
+pub const MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS: usize = DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS;
+
+static MAX_LISTENERS: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS);
+
+/// The current listener cap. A punch-intensity change can widen it so hard
+/// symmetric trials hold more concurrent listener sockets.
+pub fn max_public_listeners() -> usize {
+    MAX_LISTENERS.load(Ordering::Relaxed)
+}
+
+/// Set the listener cap (clamped to a sane range so a bad config cannot exhaust
+/// file descriptors).
+pub fn set_max_public_listeners(value: usize) {
+    MAX_LISTENERS.store(value.clamp(1, 64), Ordering::Relaxed);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReusableUdpPunchListener {
@@ -49,7 +68,7 @@ pub fn should_create_public_listener(
     force_new_listener: bool,
     prefer_port_mapping: bool,
 ) -> bool {
-    if current_listener_count >= MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS {
+    if current_listener_count >= max_public_listeners() {
         return false;
     }
 
@@ -78,7 +97,7 @@ pub fn should_retry_public_listener_selection(
         return false;
     }
 
-    !force_new_listener && current_listener_count < MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS
+    !force_new_listener && current_listener_count < max_public_listeners()
 }
 
 #[cfg(test)]

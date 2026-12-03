@@ -139,6 +139,14 @@ pub fn set_global_intensity(intensity: PunchIntensity) {
         intensity.as_u8(),
         std::sync::atomic::Ordering::Relaxed,
     );
+    // Widen the concurrent public-listener budget with the scan intensity so a
+    // hard-symmetric trial can hold more listener sockets at once.
+    let listeners = match intensity {
+        PunchIntensity::Conservative => 2,
+        PunchIntensity::Balanced => super::punch_listener::DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
+        PunchIntensity::Aggressive => 8,
+    };
+    super::punch_listener::set_max_public_listeners(listeners);
 }
 
 /// The current process-wide intensity.

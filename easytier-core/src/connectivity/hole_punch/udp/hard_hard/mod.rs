@@ -14,9 +14,15 @@
 //! It is deliberately free of EasyTier traits so it can be unit-tested in
 //! isolation; the connector supplies the sockets and RPC.
 
+pub mod candidates;
 pub mod plan;
 pub mod probe;
 pub mod wire;
+
+#[allow(unused_imports)]
+pub use candidates::{
+    order_and_dedup, pair_priority, targets_from_ports, Candidate, CandidateKind,
+};
 
 #[allow(unused_imports)]
 pub use plan::{

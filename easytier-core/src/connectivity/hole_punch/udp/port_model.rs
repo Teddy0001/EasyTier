@@ -848,4 +848,85 @@ mod tests {
             }
         );
     }
+
+    // --- Golden vectors mirroring P2WLAN `client/nat/tests/prediction_correctness.rs`
+    // and `mapping.rs` unit tests. These pin the ported classifier's behavior so
+    // a future refactor cannot silently drift from the upstream model.
+
+    #[test]
+    fn golden_plain_fixed_step_is_top1_successor() {
+        // P2WLAN: a regular +1 allocator predicts last+1 first.
+        let model = build_model(&[30000, 30001, 30002, 30003], Some(ip()), 0);
+        assert_eq!(model.kind, PortModelKind::FixedStep { step: 1 });
+        assert_eq!(predict_ports(&model, 30003)[0].port, 30004);
+    }
+
+    #[test]
+    fn golden_negative_fixed_step_walks_down() {
+        let model = build_model(&[30003, 30002, 30001, 30000], Some(ip()), 0);
+        assert_eq!(model.kind, PortModelKind::FixedStep { step: -1 });
+        assert_eq!(predict_ports(&model, 30000)[0].port, 29999);
+    }
+
+    #[test]
+    fn golden_step_two_predicts_by_two() {
+        // P2WLAN `adaptive.rs` golden: stride 2 keeps its magnitude.
+        let model = build_model(&[50000, 50002, 50004, 50006], Some(ip()), 0);
+        assert_eq!(model.kind, PortModelKind::FixedStep { step: 2 });
+        assert_eq!(predict_ports(&model, 50006)[0].port, 50008);
+    }
+
+    #[test]
+    fn golden_monotonic_cgnat_emits_direction_window() {
+        // P2WLAN Mini-Air trace: +14,+14,+5 (no reusable stride, forward only).
+        let model = build_model(&[30000, 30014, 30028, 30033], Some(ip()), 0);
+        assert_eq!(
+            model.kind,
+            PortModelKind::MonotonicWindow { direction: 1 }
+        );
+        let candidates = predict_ports(&model, 30033);
+        assert_eq!(candidates[0].port, 30034);
+    }
+
+    #[test]
+    fn golden_noisy_linear_over_shared_cgnat() {
+        // P2WLAN: `1,1,4` — dominant +1 with a same-direction jump.
+        let model = build_model(&[40000, 40001, 40002, 40006], Some(ip()), 0);
+        assert_eq!(model.kind, PortModelKind::NoisyLinear { step: 1 });
+    }
+
+    #[test]
+    fn golden_periodic_alternation() {
+        // P2WLAN: `+1,-1,+1,-1` is periodic, not unpredictable.
+        let model = build_model(&[100, 101, 100, 101, 100, 101, 100], Some(ip()), 0);
+        assert_eq!(model.kind, PortModelKind::Periodic { steps: vec![1, -1] });
+    }
+
+    #[test]
+    fn golden_wraps_around_port_zero() {
+        // A +1 allocator wrapping 65535 -> 1 yields a +2 raw delta between the
+        // last two samples; the predictor must move forward from `last` and
+        // never emit port 0.
+        let model = build_model(&[65533, 65534, 65535, 1], Some(ip()), 0);
+        let candidates = predict_ports(&model, 1);
+        assert!(candidates.iter().all(|c| c.port != 0));
+        assert!(!candidates.is_empty());
+    }
+
+    #[test]
+    fn golden_gapped_batch_uses_longest_clean_run() {
+        // Sequences 0,1,2,4 (3 timed out): the clean run [200,201,202] wins.
+        let batch = MappingBatch {
+            observations: vec![
+                observation_at(0, 200, 1050),
+                observation_at(1, 201, 1050),
+                observation_at(2, 202, 1050),
+                observation_at(3, 0, 0),
+                observation_at(4, 204, 1050),
+            ],
+            started_at_ms: 1000,
+        };
+        let model = build_model_for_batch(&batch, std::time::Duration::from_secs(5), 1100).unwrap();
+        assert_eq!(model.kind, PortModelKind::FixedStep { step: 1 });
+    }
 }
