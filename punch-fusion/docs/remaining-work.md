@@ -1,0 +1,65 @@
+# 剩余工作清单（对照原方案 design-full.md）
+
+> 本文件把「原定稿方案」逐条对照当前实现，列出**未完成项**，并作为收尾的执行清单。
+> 参照原方案：`docs/design-full.md`（原稿 `/home/zxf/.opencode/plan/2026-12-02-easytier-p2wlan-punch-fusion.md`）。
+
+## 一、逐 Phase 对照
+
+| Phase | 原方案要求 | 现状 | 状态 |
+|---|---|---|---|
+| **0 工程准备** | vendor `p2pnet-nat`(+crypto/netbind) 整 crate；建 `predict/` 骨架 + P2WLAN golden 向量单测 | 未 vendor；手写等价物 `predict.rs`；无 golden 向量 | ⚠️ 缩水 |
+| **1 判型三维** | 移植 `detection.rs`/`traversal.rs` → `stun/`；`NatCapabilities` 随 RPC 交换；参与选路 | `stun/` 无 detection/traversal；`nat_caps.rs` 仅 `from_nat_type` 推导；仅 `tracing::debug!`；RPC 无字段 | ❌ 未做 |
+| **2 端口预测器** | `client.rs` 换 P2WLAN 模型；`server.rs` 扫描接预测器候选 | `predict.rs` 已接入 `client.rs`；`server.rs` 仍随机洗牌 | ⚠️ 半 |
+| **3 提量级** | 84/25/180 → 600–800 档，可配 | `tuning.rs` 三档 + `--punch-intensity`；残留死常量 `server.rs:37` | ✅ |
+| **4 双对称 + 同步开火** | 移植 `hard_hard/{...}`、`c0_rendezvous.rs`、`micro_window.rs`、`probe_loop.rs`；常量 256/3s/20ms/3.5s | 仅 `SymToSym` 枚举 + `sym_to_sym()`（复用随机扫）；rendezvous 仅 `start_delay_ms` | ⚠️ 大部分未做 |
+| **5 真机验证** | 双对称环境 | 仅 PC↔手机（非双对称） | ⚠️ 半 |
+
+## 二、§4 接口改动清单核对
+
+| 清单项 | 要求 | 现状 |
+|---|---|---|
+| `udp/common.rs` 新增方法 | `SymToHardSym`/`HardSymToHardSym`/`EasySymToHardSym` | 只加合并版 `SymToSym` |
+| `connector.rs` 分发臂 | 新增 | ✅ |
+| `udp/server.rs` 扫描上限提量级 | 提 | ✅（残留死常量 180） |
+| `udp/punch_listener.rs:5` `MAX=4` | 视收益调整 | ❌ 仍为 4 |
+| `udp/runtime.rs` 新增 HardSym↔HardSym 协调消息 | 新增 | ❌ 未加 |
+| `connectivity/stun/` `NatCapabilities` 随 RPC 传 | 传 | ❌ 未传 |
+
+---
+
+## 三、执行清单
+
+### A. Phase 1 判型三维（差距最大，原方案核心）
+- [ ] A1 在 `stun/` 移植 P2WLAN `detection.rs`：发多组探针，**独立测** mapping / filtering / allocation 三轴
+- [ ] A2 移植 `traversal.rs` 候选收集（可选 ice 兜底）
+- [ ] A3 `nat_caps.rs` 的 `NatCapabilities` 由「推导」改「观测」（带 `confidence`）
+- [ ] A4 `peer_rpc.proto` 新增旁路字段，随打洞 RPC 交换三维（向后兼容）
+- [ ] A5 把 `get_punch_hole_method` 选路从「单值 `NatType` 矩阵」升级为「三维决策」（保留旧值回退）
+- [ ] A6 真机验收：区分「顺序对称 vs 随机对称」
+
+### B. Phase 4 双对称 hard_hard 整层（次大缺口）
+- [ ] B1 新增 `udp/hard_hard/` 目录，移植 `coordination/initiator/responder/agreement/confirmation/probe/wire_v2`
+- [ ] B2 移植 `c0_rendezvous.rs` + `micro_window.rs`（双端同步开火窗口）
+- [ ] B3 移植 `probe_loop.rs`（有 relay 时后台低速重试）
+- [ ] B4 常量对齐：`MAX_BIRTHDAY_TARGETS=256`、`SWEEP_DEADLINE=3s`、`SWEEP_INTERVAL=20ms`、`PUNCH_LEAD=3.5s`
+- [ ] B5 `runtime.rs` 新增 birthday 计划 + 同步时刻协调消息；proto 补字段
+- [ ] B6 验收：HardSym↔HardSym 从「不打」变「尽力 + 失败回落 relay」
+
+### C. Phase 0 依赖 & 预测器完整度
+- [ ] C1 决定是否 vendor `p2pnet-nat`（现为手写等价物）
+- [ ] C2 补 P2WLAN golden 向量单测
+- [ ] C3 补 `mapping.rs` 的 `build_model`/`predict_ports` 与 `allocation.rs` 的 `infer_port_domain`
+- [ ] C4 常量对齐：`MAX_MONOTONIC_WINDOW_PORTS=96`、`MAX_MONOTONIC_WINDOW_JUMP=512`
+
+### D. Phase 2 收尾
+- [ ] D1 评估 `server.rs` 随机扫是否该接预测器
+
+### E. 小项 / 清理
+- [ ] E1 删 `server.rs:37` 死常量 `MAX_K1_FOR_RANDOM_HARD_SYM`
+- [ ] E2 `punch_listener.rs` `MAX=4` 是否随量级调整
+- [ ] E3 补齐 §4 三个细分方法名，或文档注明「合并为 `SymToSym`」
+
+### F. Phase 5 真机验证
+- [ ] F1 双对称环境注册 hard↔hard / easy↔easy 成功率/耗时/发包量
+- [ ] F2 IPv6 直连实测
+- [ ] F3 随机硬对称 + 运营商掐 UDP 的 fallback 验证
