@@ -165,6 +165,9 @@ where
     /// Per-endpoint Hard↔Hard session ledger (ported from P2WLAN). Sessions are
     /// claimed, driven through the barrier and retired under a lock.
     hard_hard_ledger: Mutex<super::hard_hard::HardHardLedger>,
+    /// Global punch-session dedup table: one active session per peer, with
+    /// priority/epoch/generation preemption and first-send protection.
+    punch_dedup: super::dedup::PunchAttemptDeduplicator,
     try_cone_before_sym: Arc<AtomicBool>,
     pub sym_to_cone_client: UdpSymToConePunchClient<R, S>,
     pub both_easy_sym_client: UdpBothEasySymPunchClient<R, S>,
@@ -187,6 +190,7 @@ where
             sym_punch_lock: parts.sym_punch_lock.clone(),
             blacklist: UdpHolePunchBlacklist::new(),
             hard_hard_ledger: Mutex::new(super::hard_hard::HardHardLedger::new()),
+            punch_dedup: super::dedup::PunchAttemptDeduplicator::new(),
             try_cone_before_sym: Arc::new(AtomicBool::new(
                 parts.try_cone_before_sym.load(Ordering::Relaxed),
             )),
@@ -502,6 +506,40 @@ where
         );
         let _ = schedule;
 
+        // Claim the global punch session first: one active punch per peer, with
+        // preemption by priority/epoch/generation and first-send protection.
+        // A deferred/rejected claim measn another (higher-priority) attempt owns
+        // this peer, so this task yields.
+        let now_ms = monotonic_now_ms();
+        let permit = match self.punch_dedup.claim_with_rendezvous(
+            &task_info.dst_peer_id.to_string(),
+            1,
+            1,
+            1,
+            super::dedup::PUNCH_PRIORITY_HARD_HARD,
+            None,
+            Some(now_ms.saturating_add(super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64)),
+            now_ms,
+        ) {
+            super::dedup::RendezvousPunchClaim::Claimed(permit) => permit,
+            super::dedup::RendezvousPunchClaim::Deferred(deferred) => {
+                tracing::debug!(
+                    dst_peer_id = ?task_info.dst_peer_id,
+                    active_session_id = deferred.active_session_id,
+                    reason = deferred.reason.label(),
+                    "hard-hard punch deferred behind active session"
+                );
+                return Ok(());
+            }
+            super::dedup::RendezvousPunchClaim::RejectedStalePeerSession => {
+                tracing::debug!(
+                    dst_peer_id = ?task_info.dst_peer_id,
+                    "hard-hard punch rejected for retired peer session"
+                );
+                return Ok(());
+            }
+        };
+
         // Hard↔Hard rendezvous exchange: run the ported handshake and, on
         // agreement, claim an authoritative session-ledger entry. Only the
         // lower peer id runs this task, and the peer only answers if it also
@@ -542,7 +580,10 @@ where
             BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
         let mut round = 0;
         let mut port_idx = rand::random();
-        let cancellation = super::hard_hard::SessionCancellation::new();
+        // Tie the round-level cancellation to the claimed permit, and mark the
+        // first send so the dedup table protects this rendezvous window.
+        let cancellation = permit.cancellation();
+        permit.mark_first_send_started(now_ms);
 
         loop {
             backoff.sleep_for_next_backoff().await;
@@ -586,13 +627,15 @@ where
             }
         }
 
-        // Retire/clean the session ledger entry claimed for this peer.
+        // Retire/clean the session ledger entry claimed for this peer, then
+        // release the punch permit (its Drop releases the dedup owner ref).
         {
             let now_ms = monotonic_now_ms();
             let mut ledger = self.hard_hard_ledger.lock().await;
             ledger.retire(&task_info.dst_peer_id.to_string(), &self_peer_token(task_info.dst_peer_id));
             ledger.cleanup(now_ms);
         }
+        drop(permit);
 
         Ok(())
     }

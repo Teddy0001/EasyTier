@@ -2,6 +2,8 @@ mod binding;
 mod client;
 mod common;
 mod connector;
+mod dedup;
+mod delivery;
 mod hard_hard;
 mod nat_caps;
 mod openp2p;
@@ -23,6 +25,17 @@ pub(crate) use client::{
     UdpBothEasySymPunchClient, UdpHolePunchClientError, UdpSymToConePunchClient, punch_cone_to_cone,
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
+#[allow(unused_imports)]
+pub(crate) use dedup::{
+    DeferredPunchClaim, PunchAttemptDeduplicator, PunchCancellationReason, PunchClaimDeferredReason,
+    PunchSessionPermit, RendezvousPunchClaim, PUNCH_PRIORITY_BACKGROUND,
+    PUNCH_PRIORITY_FRESH_PREDICTION, PUNCH_PRIORITY_HARD_HARD, PUNCH_PRIORITY_SYNCHRONIZED,
+};
+#[allow(unused_imports)]
+pub(crate) use delivery::{
+    deliver, DeliveryCredits, DeliveryOutcome, QueuedCommand, BARRIER_RETRY_DELAY,
+    HARD_HARD_START_ACK_MAX_ATTEMPTS,
+};
 #[allow(unused_imports)]
 pub(crate) use hard_hard::{
     HardHardCoordination, HardHardOfferParameters, HardHardProbeStrategy, HardHardRole,

@@ -217,18 +217,59 @@ impl HardHardInitiator {
         transport: &T,
         coordination: &HardHardCoordination,
     ) -> Result<HandshakeToken, HandshakeRejection> {
-        let raw = transport
-            .exchange(self.dst_peer_id, coordination.encode())
-            .await
-            .ok_or(HandshakeRejection::Unanswered)?;
-        let parsed = HardHardCoordination::parse(&raw).ok_or(HandshakeRejection::BadStage)?;
-        if !matches!(parsed.role, HardHardRole::Responder) {
-            return Err(HandshakeRejection::BadStage);
+        // Each barrier stage is delivered within a bounded prepaid budget, so an
+        // unanswered READY/SYNC cannot be retried forever and never extends the
+        // rendezvous deadline.
+        let command = super::super::delivery::QueuedCommand::queue(
+            super::super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
+            coordination
+                .v2
+                .as_ref()
+                .map(|_| u64::MAX)
+                .unwrap_or(u64::MAX),
+        );
+        let cancellation = super::super::hard_hard::worker::SessionCancellation::new();
+        let encoded = coordination.encode();
+        let captured = std::sync::Mutex::new(Ok(HandshakeToken {
+            raw: String::new(),
+            coordination: coordination.clone(),
+        }));
+        let delivered = std::sync::atomic::AtomicBool::new(false);
+        let _ = super::super::delivery::deliver(
+            &command,
+            &cancellation,
+            || 0,
+            || async {
+                let raw = transport.exchange(self.dst_peer_id, encoded.clone()).await;
+                match raw {
+                    Some(raw) => {
+                        if let Some(parsed) = HardHardCoordination::parse(&raw) {
+                            if matches!(parsed.role, HardHardRole::Responder) {
+                                *captured
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                    Ok(HandshakeToken {
+                                        raw,
+                                        coordination: parsed,
+                                    });
+                                delivered.store(true, std::sync::atomic::Ordering::Release);
+                                return true;
+                            }
+                        }
+                        false
+                    }
+                    None => false,
+                }
+            },
+        )
+        .await;
+        if delivered.load(std::sync::atomic::Ordering::Acquire) {
+            captured
+                .into_inner()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        } else {
+            Err(HandshakeRejection::Unanswered)
         }
-        Ok(HandshakeToken {
-            raw,
-            coordination: parsed,
-        })
     }
 
     fn stage_token(
