@@ -17,6 +17,7 @@ punch-fusion/
   docs/
     design.md        # 改造设计（阶段划分、改动点）
     design-full.md   # 完整移植方案（原稿备份）
+    comparison.md    # 三版对比（本融合版 vs 原版 EasyTier vs P2WLAN）
     execution-plan.md # 执行计划（剩余任务 + 每项验收门）
     progress.md      # 进度日志（每阶段/每次改动）
     nat-profile.md   # 实测网络画像（手机 / PC）
