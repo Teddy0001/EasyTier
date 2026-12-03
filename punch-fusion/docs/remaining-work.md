@@ -3,27 +3,27 @@
 > 本文件把「原定稿方案」逐条对照当前实现，列出**未完成项**，并作为收尾的执行清单。
 > 参照原方案：`docs/design-full.md`（原稿 `/home/zxf/.opencode/plan/2026-12-02-easytier-p2wlan-punch-fusion.md`）。
 
-## 一、逐 Phase 对照
+## 一、逐 Phase 对照（收尾后）
 
 | Phase | 原方案要求 | 现状 | 状态 |
 |---|---|---|---|
-| **0 工程准备** | vendor `p2pnet-nat`(+crypto/netbind) 整 crate；建 `predict/` 骨架 + P2WLAN golden 向量单测 | 未 vendor；手写等价物 `predict.rs`；无 golden 向量 | ⚠️ 缩水 |
-| **1 判型三维** | 移植 `detection.rs`/`traversal.rs` → `stun/`；`NatCapabilities` 随 RPC 交换；参与选路 | `stun/` 无 detection/traversal；`nat_caps.rs` 仅 `from_nat_type` 推导；仅 `tracing::debug!`；RPC 无字段 | ❌ 未做 |
-| **2 端口预测器** | `client.rs` 换 P2WLAN 模型；`server.rs` 扫描接预测器候选 | `predict.rs` 已接入 `client.rs`；`server.rs` 仍随机洗牌 | ⚠️ 半 |
-| **3 提量级** | 84/25/180 → 600–800 档，可配 | `tuning.rs` 三档 + `--punch-intensity`；残留死常量 `server.rs:37` | ✅ |
-| **4 双对称 + 同步开火** | 移植 `hard_hard/{...}`、`c0_rendezvous.rs`、`micro_window.rs`、`probe_loop.rs`；常量 256/3s/20ms/3.5s | 仅 `SymToSym` 枚举 + `sym_to_sym()`（复用随机扫）；rendezvous 仅 `start_delay_ms` | ⚠️ 大部分未做 |
-| **5 真机验证** | 双对称环境 | 仅 PC↔手机（非双对称） | ⚠️ 半 |
+| **0 工程准备** | vendor `p2pnet-nat` 整 crate；建 `predict/` 骨架 + golden 向量单测 | 不 vendor；手写等价物 `port_model.rs` / `predict.rs`；P2WLAN golden 向量单测已补 | ✅ |
+| **1 判型三维** | 移植 `detection.rs`/`traversal.rs`；`NatCapabilities` 随 RPC 交换；参与选路 | `from_observations` 观测三维；`StunInfo` 可选字段随路由交换；`*_with_caps` 用对端观测轴（仅向 `ConeToCone` 放宽）；候选排序（等价 ice/gather）已补 | ✅ |
+| **2 端口预测器** | 换 P2WLAN 模型 | `port_model.rs` 已接入 `client.rs`（模型优先 + 学习回退）；peer 侧扫描由对端 base+window 驱动（不改线上形态） | ✅ |
+| **3 提量级** | 84/25/180 → 600–800 档，可配 | `tuning.rs` 三档 + `--punch-intensity`；监听上限随强度可调 | ✅ |
+| **4 双对称 + 同步开火** | `hard_hard/*`、`probe_loop`；常量 256/3s/20ms/3.5s | `hard_hard/`（wire/plan/probe/candidates）+ 协调 RPC + `sym_to_sym` 起手协调交换 + `ProbeLoop`；常量对齐 | ✅（真机验收待 F） |
+| **5 真机验证** | 双对称环境 | 仅 PC↔手机（非双对称） | ⚠️ 待真机 |
 
 ## 二、§4 接口改动清单核对
 
 | 清单项 | 要求 | 现状 |
 |---|---|---|
-| `udp/common.rs` 新增方法 | `SymToHardSym`/`HardSymToHardSym`/`EasySymToHardSym` | 只加合并版 `SymToSym` |
+| `udp/common.rs` 新增方法 | `SymToHardSym`/`HardSymToHardSym`/`EasySymToHardSym` | 加合并版 `SymToSym`（E3 已注明） |
 | `connector.rs` 分发臂 | 新增 | ✅ |
-| `udp/server.rs` 扫描上限提量级 | 提 | ✅（残留死常量 180） |
-| `udp/punch_listener.rs:5` `MAX=4` | 视收益调整 | ❌ 仍为 4 |
-| `udp/runtime.rs` 新增 HardSym↔HardSym 协调消息 | 新增 | ❌ 未加 |
-| `connectivity/stun/` `NatCapabilities` 随 RPC 传 | 传 | ❌ 未传 |
+| `udp/server.rs` 扫描上限提量级 | 提 | ✅ |
+| `udp/punch_listener.rs:5` `MAX=4` | 视收益调整 | ✅ 进程级可调，随强度 2/4/8 |
+| `udp/runtime.rs` 新增 HardSym↔HardSym 协调消息 | 新增 | ✅ `ExchangeHardHardPlan` + trait |
+| `connectivity/stun/` `NatCapabilities` 随 RPC 传 | 传 | ✅ `StunInfo` 可选三维字段 |
 
 ---
 
