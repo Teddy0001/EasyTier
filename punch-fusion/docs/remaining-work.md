@@ -109,7 +109,12 @@
 > `hard_hard/worker.rs`（原 `run_owned_punch_session_with_deadline` 编排骨架）；
 > `sym_to_sym` 用 `run_bounded_send` 给每轮扫描套上 `SWEEP_DEADLINE`。
 >
-> **仍未字面照搬的一层**：daemon 的**全局 per-actor 会话表**（`PeerManager.hard_hard_sessions`
-> 全局锁表）与 **Control HTTP 交付队列**（`HardHardStartAckDelivery`）。本仓无对应传输/peer 表结构，
-> 强行照搬会引入一套与 EasyTier 架构无关的 actor 模型；已用「`hard_hard_ledger: Mutex<...>`（每
-> connector 一张）+ `UdpHolePunchSignaling` RPC 交付」覆盖同一语义。
+> **全局表 + 交付队列**：`udp/dedup.rs`（`PunchAttemptDeduplicator` 全局会话去重表：
+> 优先级/epoch/generation/lifecycle 抢占、退休墓碑、首次发送保护、owner_count 交接）、
+> `udp/delivery.rs`（`HardHardStartAckDelivery` 预付费预算交付）；`sym_to_sym` 先领 dedup
+> 许可、握手各段走有界交付。
+>
+> **仍未字面照搬的一层**：daemon 的 `PeerManager` **全局锁表**把 dedup/ledger 灌进
+> `Actor`/`Tokio` 任务图；本仓据 plan §1"改造收敛在 connectivity/、不碰 peers/"，用
+> **connector 内的 `Mutex<HardHardLedger>` + `PunchAttemptDeduplicator`** 承载同一张表，
+> 不引入 peer-actor 模型。

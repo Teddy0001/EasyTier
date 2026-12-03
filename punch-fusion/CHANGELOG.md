@@ -25,6 +25,7 @@
 | T18 | — | **成对策略规划**：`traversal.rs` `plan_traversal`（证据优先的策略顺序 + 回退），connector 用它解释每个候选（默认行为不变）。 |
 | T19 | — | **Hard↔Hard 会话账本逐字段对齐**：`hard_hard/ledger.rs`（`HardHardSessionRecord`/`State`/`FreshSocketIdentity`/`MeasurementObservation`/`CoordinatedPlan`/recovery 配额 + 四闸准入 + SYNC 启动绑定 + 生命周期），`sym_to_sym` 真实建立/推进/退休账本。 |
 | T20 | — | **文件级对齐 daemon 侧**：`udp/probe_loop.rs`（后台重试 + runner）、`udp/rendezvous.rs`（c0_rendezvous + micro_window 的共享 punch_at_ms/lead/micro-window）、`hard_hard/worker.rs`（`run_owned_punch_session_with_deadline` 编排骨架 + 取消）；`sym_to_sym` 用 `run_bounded_send` 给每轮扫描套 `SWEEP_DEADLINE`。 |
+| T21 | — | **全局去重表 + 交付队列**：`udp/dedup.rs`（`PunchAttemptDeduplicator`：优先级/epoch/generation/lifecycle 抢占、退休墓碑、首次发送保护、owner_count 交接）、`udp/delivery.rs`（`HardHardStartAckDelivery` 预付费预算交付）；`sym_to_sym` 先领 dedup 许可、握手各段有界交付。 |
 
 ## 工程/回归设施
 
