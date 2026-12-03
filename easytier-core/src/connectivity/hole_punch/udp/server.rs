@@ -207,12 +207,28 @@ where
             anyhow::bail!("send_punch_packet_easy_sym invalid port range");
         }
 
-        let ports = (port_start..=port_end)
-            .map(|port| port as u16)
-            .collect::<Vec<_>>();
+        // Prefer the requester's model-predicted candidate list (ranked) when
+        // present; otherwise fall back to the base +/- max_port_num scan. The
+        // predicted list already encodes the stride/direction/consumption the
+        // port model learned, which a flat window cannot.
+        let ports = if !request.predicted_ports.is_empty() {
+            let mut ports = request.predicted_ports.clone();
+            ports.retain(|port| *port != 0);
+            ports.dedup();
+            anyhow::ensure!(
+                !ports.is_empty(),
+                "send_punch_packet_easy_sym empty predicted ports"
+            );
+            ports
+        } else {
+            (port_start..=port_end)
+                .map(|port| port as u16)
+                .collect::<Vec<_>>()
+        };
         tracing::debug!(
             ?ports,
             public_ips = ?request.public_ips,
+            predicted = !request.predicted_ports.is_empty(),
             "send_punch_packet_easy_sym send to ports"
         );
 
@@ -1750,6 +1766,7 @@ mod tests {
                     base_port_num,
                     max_port_num,
                     is_incremental,
+                    predicted_ports: Vec::new(),
                 })
                 .await;
             assert_eq!(result.is_ok(), !expected_ports.is_empty());
@@ -1765,6 +1782,48 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn predictable_sender_prefers_model_predicted_ports() {
+        let public_ips = vec![Ipv4Addr::new(198, 51, 100, 1)];
+        let listener = listener(10008, Vec::new());
+        let socket = listener.socket.clone();
+        let listener_mapped_addr = listener.mapped_addr;
+        let server = UdpHolePunchServer::new(
+            Arc::new(MockRuntime::new(vec![listener])),
+            mock_stun(),
+            Arc::new(MockSink::default()),
+            UdpSymPunchLock::default(),
+        );
+        server.common.select_listener(false, false).await.unwrap();
+
+        // The predicted list is non-contiguous and not the base +/- window, so
+        // the sent set proves the server scanned exactly these ports.
+        let predicted = vec![40010u16, 40014, 40018];
+        server
+            .send_punch_packet_easy_sym_inner(SendPunchPacketEasySym {
+                listener_mapped_addr,
+                public_ips: public_ips.clone(),
+                transaction_id: 11,
+                base_port_num: 40000,
+                max_port_num: 1,
+                is_incremental: true,
+                predicted_ports: predicted.clone(),
+            })
+            .await
+            .unwrap();
+
+        let sent = socket.sent.lock().await;
+        assert_eq!(sent.len(), predicted.len() * public_ips.len() * 3 * 2);
+        for port in &predicted {
+            assert_eq!(
+                sent.iter()
+                    .filter(|(_, addr)| *addr == SocketAddr::from((public_ips[0], *port)))
+                    .count(),
+                6
+            );
         }
     }
 
@@ -1792,6 +1851,7 @@ mod tests {
                 base_port_num: 10000,
                 max_port_num: 50,
                 is_incremental: true,
+            predicted_ports: Vec::new(),
             })
             .await
             .unwrap();

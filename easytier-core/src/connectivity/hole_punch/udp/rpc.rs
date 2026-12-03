@@ -122,6 +122,7 @@ fn easy_symmetric_request_to_rpc(request: SendPunchPacketEasySym) -> SendPunchPa
         base_port_num: request.base_port_num,
         max_port_num: request.max_port_num,
         is_incremental: request.is_incremental,
+        predicted_ports: request.predicted_ports.into_iter().map(u32::from).collect(),
     }
 }
 
@@ -470,6 +471,12 @@ fn easy_symmetric_request_from_rpc(
         base_port_num: input.base_port_num,
         max_port_num: input.max_port_num,
         is_incremental: input.is_incremental,
+        predicted_ports: input
+            .predicted_ports
+            .into_iter()
+            .filter_map(|port| u16::try_from(port).ok())
+            .filter(|port| *port != 0)
+            .collect(),
     })
 }
 
@@ -825,6 +832,7 @@ mod tests {
             base_port_num: 33000,
             max_port_num: 51,
             is_incremental: true,
+            predicted_ports: vec![33001, 33002, 33004],
         };
 
         let rpc = easy_symmetric_request_to_rpc(request.clone());

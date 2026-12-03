@@ -1,8 +1,9 @@
 use std::{
+    collections::VecDeque,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -191,6 +192,11 @@ where
     udp_array: RwLock<Option<Arc<UdpSocketArray<R>>>>,
     try_direct_connect: AtomicBool,
     punch_predictably: AtomicBool,
+    /// Rolling history of the peer's advertised fresh base ports (allocation
+    /// order), used to train the P2WLAN port model across rounds.
+    base_port_history: StdMutex<VecDeque<u16>>,
+    /// Next index to push into `base_port_history`.
+    base_port_cursor: AtomicUsize,
     tuning: PunchTuning,
 }
 
@@ -216,7 +222,37 @@ where
             udp_array: RwLock::new(None),
             try_direct_connect: AtomicBool::new(true),
             punch_predictably: AtomicBool::new(true),
+            base_port_history: StdMutex::new(VecDeque::new()),
+            base_port_cursor: AtomicUsize::new(0),
             tuning,
+        }
+    }
+
+    /// Build the outbound candidate list for the peer's fresh mapping.
+    ///
+    /// Feeds the peer's advertised base port into the port model; when the
+    /// model is trained (>= 3 bases) it returns the ranked prediction, else an
+    /// empty list so the server falls back to the base +/- window.
+    fn predicted_ports_for_easy_sym(&self, base: u16) -> Vec<u16> {
+        let mut history = self
+            .base_port_history
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        history.push_back(base);
+        if history.len() > 32 {
+            history.pop_front();
+        }
+        self.base_port_cursor
+            .store(self.base_port_cursor.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+        let sequence: Vec<u16> = history.iter().copied().collect();
+        let model = super::port_model::build_model(&sequence, None, 0);
+        if model.kind.is_predictable() {
+            super::port_model::predict_ports(&model, base)
+                .into_iter()
+                .map(|candidate| candidate.port)
+                .collect()
+        } else {
+            Vec::new()
         }
     }
 
@@ -265,6 +301,7 @@ where
         public_ips: Vec<Ipv4Addr>,
         tid: u32,
         scan_window: u16,
+        predicted_ports: Vec<u16>,
     ) {
         let Some(inc) = my_nat_info.get_inc_of_easy_sym() else {
             return;
@@ -276,6 +313,7 @@ where
             base_port_num: base_port_for_easy_sym.unwrap() as u32,
             max_port_num: scan_window as u32,
             is_incremental: inc,
+            predicted_ports,
         };
         tracing::debug!(?req, "send punch packet for easy sym start");
         let ret = signaling.send_punch_packet_easy_sym(dst_peer_id, req).await;
@@ -409,6 +447,12 @@ where
         udp_array.send_with_all(&packet, remote_mapped_addr).await?;
 
         if self.punch_predictably.load(Ordering::Relaxed) && base_port_for_easy_sym.is_some() {
+            // Build the outbound candidate list from the port model (learns the
+            // peer's stride/direction/consumption) when trained, else fall back
+            // to the fixed window the server would otherwise scan.
+            let predicted_ports = self.predicted_ports_for_easy_sym(
+                base_port_for_easy_sym.expect("checked above"),
+            );
             let signaling = self.signaling.clone();
             let punch_task = AbortOnDropHandle::new(tokio::spawn(
                 Self::remote_send_hole_punch_packet_predictable(
@@ -420,6 +464,7 @@ where
                     public_ips.clone(),
                     tid,
                     self.tuning.easy_sym_scan_window,
+                    predicted_ports,
                 ),
             ));
             let ret_socket = self

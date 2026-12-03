@@ -136,6 +136,8 @@ pub struct SendPunchPacketEasySym {
     pub base_port_num: u32,
     pub max_port_num: u32,
     pub is_incremental: bool,
+    /// Model-predicted candidate ports (ranked). Empty = legacy base+window.
+    pub predicted_ports: Vec<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

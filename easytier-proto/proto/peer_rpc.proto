@@ -248,6 +248,10 @@ message SendPunchPacketEasySymRequest {
   uint32 base_port_num = 4;
   uint32 max_port_num = 5;
   bool is_incremental = 6;
+  // Optional model-predicted candidate ports (P2WLAN port model). When the
+  // requester has a trained prediction it sends the exact ranked window here;
+  // an older/missing value falls back to the base +/- max_port_num scan.
+  repeated uint32 predicted_ports = 7;
 }
 
 message SendPunchPacketBothEasySymRequest {
