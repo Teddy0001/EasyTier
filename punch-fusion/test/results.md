@@ -67,3 +67,61 @@ PC(`PortRestricted`) <-> 手机(`SymmetricEasyInc`)，no-tun，社区中继 `183
 
 - 双端顺序对称（BothEasySym / HardSym↔HardSym）：**无测试环境，待用户提供**。
 - 当前改动（窗口预测）在 PC↔手机线路上**预期无差异**（该线本就 100% 通），需双对称环境才能体现收益。
+
+---
+
+## 真机实测（2026-12-03）：手机**流量**（运营商）↔ PC（公司网）
+
+双端 `2.7.1-7c94570d` 编译（含 T1-T4 + 窗口 256）。手机切**移动数据**，出口 `124.127.17.151`（**有公网 IPv6** `240e:404:...`）。
+
+### 网络画像
+
+| | 手机 | PC |
+|---|---|---|
+| NAT 类型 | **`SymmetricEasyInc`**（顺序对称递增） | `PortRestricted` |
+| 公网 IPv4 | `124.127.17.151`（CGNAT） | `219.143.13.73` |
+| 公网 IPv6 | ✅ `240e:404:6e00:75a5:...` | 无 |
+| 出口 | 运营商移动数据 | 公司网 |
+
+### 打洞路径（源码日志实证）
+
+```
+手机: my_nat_type = EasySymmetric(SymmetricEasyInc, true)   ← 细分判型（T4/原有）
+      peer_nat_type = Cone(PortRestricted)
+      SendPunchPacketEasySym { base_port_num: 38186, max_port_num: 256 }  ← ★256 = e067c71b
+      predictable punch task got result ret_socket=Some(...)             ← 命中
+```
+
+**实时对端表**（打洞成功）：
+
+```
+PC:   10.99.2.1/24  localhost  cost=p2p  lat=26ms  tunnel=udp  NAT=SymmetricEasyInc
+手机: 10.99.2.2/24  zxf-ubuntu cost=p2p  lat=26ms  tunnel=udp  NAT=PortRestricted
+```
+
+### 成功率对照（各 5 轮）
+
+| 版本（手机侧窗口） | 成功率 | 升级耗时 | 延迟 |
+|---|---|---|---|
+| **改造版 window=256** | **5/5** | 24~29s | 21~54ms |
+| 对照窗口 window=50 | **5/5** | 24~32s | 24~38ms |
+
+**结论：两者都 100% 通、耗时相当。** 该线路手机的映射端口落在 base 附近（±几十内），**50 的窗口本就够 → 256 在此线无可测量增益**。
+
+**256 的预期收益场景**（本线测不出）：映射端口离 base 更远 / 跳号更多 / 更随机的 CGNAT / 双对称。
+
+### 对照实验的一处勘误
+
+早前记录"对照 window=50 → 0/5"**有误**：那是脚本**反复快速 kill PC core** 造成的时序干扰，不是 50 打不通。重新以稳定方式测：**window=50 同样 5/5**。已更正。
+
+### 反面案例（同一 PC 出口，不可打通）
+
+手机连**同一公司 Wi-Fi** 时：手机真实公网 `219.143.13.89` 与 PC `219.143.13.73` **同 /24 出口**，且该出口 NAT **不支持 hairpin**：
+
+```
+PC→手机公网UDP: TimeoutError
+手机→PC公网UDP: TimeoutError
+→ 停在 relay(2)，任何打洞工具（EasyTier/NatPiece/Tailscale）在此拓扑均打不通
+```
+
+**该场景失败属拓扑限制，与打洞算法/版本无关。**
