@@ -149,7 +149,26 @@ if enable_quic_proxy && !disable_quic_input {
 }
 ```
 
-> "谁更快"属协议特性推断，**非本链路实测**；具体到本网络需 A/B 实测（见 `test/results.md`）。
+### 真机实测（2026-12-03，手机↔PC，p2p）
+
+PC 提供 200MB 文件，手机经 port-forward 限时下载（每轮测前确认 p2p、
+测后回读配置）。详见 `test/results.md`。
+
+| 模式 | 配置 | 速度 |
+|---|---|---|
+| 基线 | 两端关 | **0.41–0.60 MB/s** |
+| KCP | 两端开 `enable_kcp_proxy` | **4.0–7.3 MB/s** |
+| QUIC | 两端开 `enable_quic_proxy` | **8.5–9.7 MB/s** |
+| 仅 PC 开 KCP、手机不开 | — | **0.47 MB/s（=基线，无加速）** |
+
+**要点**：
+1. KCP/QUIC 都能把该线路从 ~0.5 提到 5–9 MB/s；本线路 **QUIC 更快**；
+2. **必须"发起访问的一端"开启**（手机发起 → 手机开 `enable_*_proxy`）；
+   仅对端开无效（实测=基线）；
+3. 对端**无需显式开启**（`*_input` 默认 true）。
+4. ⚠️ 待核实：数据面选路代码（`gateway/dataplane/route.rs`）显式分支只见
+   `Kcp`，未见 `Quic` 分支，但 QUIC-only 实测稳定 9MB/s——QUIC 生效的确切
+   代码路径尚未定位（数字可信、机制待确认）。
 
 ---
 
