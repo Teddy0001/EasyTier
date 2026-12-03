@@ -16,6 +16,8 @@
 | T9 | `06b6d408` | **P2WLAN 端口分配模型移植**：`port_model.rs`（FixedStep/Linear/NoisyLinear/MonotonicWindow/Periodic/Stable/Unpredictable + 有隙批降级）；`ModeledPortPredictor` 模型优先、学习回退；常量对齐 24/96/512。 |
 | T10 | `43d9be26` | **三维判型上线（观测）**：`NatCapabilities::from_observations`（mapping 由跨目的端口稳定性、filtering 由 CHANGE-REQUEST、allocation 由端口模型）；`common.proto` `StunInfo` 新增可选三维字段随身；`get_punch_hole_method_with_caps` 用对端观测轴把"标签对称但实测锥形"的对端放行 `ConeToCone`；未观测（confidence=0）回退旧矩阵。 |
 | T11 | `5ba231e3` | **Hard↔Hard 可移植核心**：`udp/hard_hard/`（hh1 文本 + 90B hh2 base64 编解码、offer 校验、策略选择、punch 窗口、生日预算、sweep 计划与有界迭代器、fixed-step rendezvous 排序）；`sym_to_sym` 用 `SweepSchedule` 取统一常量。 |
+| T12 | `13b48e70` | **候选排序 + golden 向量 + 监听上限可调**：`hard_hard/candidates.rs`（RFC 8445 pair-priority 排序/去重，等价 P2WLAN ice/gather）；`port_model` golden 向量单测；`punch_listener` 上限进程级可调（随强度 2/4/8）。 |
+| T13 | `c181c29d` | **Hard↔Hard 协调 RPC + 后台重试**：`peer_rpc.proto` `ExchangeHardHardPlan`（hh1/hh2 不透明令牌）；`runtime`/`rpc`/`server` 双向接线，服务端对可解析 offer 回 hh2 answer；`sym_to_sym` 起手真实协调交换；`policy::ProbeLoop` 有界后台重试。 |
 
 ## 工程/回归设施
 
