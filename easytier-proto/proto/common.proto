@@ -249,6 +249,15 @@ message StunInfo {
   repeated string public_ip = 4;
   uint32 min_port = 5;
   uint32 max_port = 6;
+
+  // RFC 4787 three-axis UDP classification (observed). Absent means the peer
+  // does not advertise it and the single `udp_nat_type` label must be used.
+  // The axes let a peer select a punch method a single label cannot express
+  // (e.g. address-dependent mapping with endpoint-independent filtering).
+  optional uint32 udp_nat_caps_confidence = 7;
+  optional uint32 udp_mapping_behavior = 8;
+  optional uint32 udp_filtering_behavior = 9;
+  optional uint32 udp_allocation_behavior = 10;
 }
 
 message PeerFeatureFlag {

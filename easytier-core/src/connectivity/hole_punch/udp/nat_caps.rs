@@ -11,7 +11,7 @@
 use crate::proto::common::NatType;
 
 /// How a NAT assigns an external mapping (RFC 4787 §4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MappingBehavior {
     /// Same external mapping regardless of destination (cone-like).
     EndpointIndependent,
@@ -24,7 +24,7 @@ pub enum MappingBehavior {
 }
 
 /// Which inbound packets a NAT forwards (RFC 4787 §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FilteringBehavior {
     /// Any external host may send.
     EndpointIndependent,
@@ -37,7 +37,7 @@ pub enum FilteringBehavior {
 }
 
 /// How a NAT picks the external port for a new mapping (RFC 4787 §4.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AllocationBehavior {
     /// External port equals the internal port.
     PortPreserving,
@@ -51,8 +51,71 @@ pub enum AllocationBehavior {
     Unknown,
 }
 
+impl MappingBehavior {
+    /// Stable on-wire code (also used as the proto field value).
+    pub fn to_u32(self) -> u32 {
+        match self {
+            MappingBehavior::EndpointIndependent => 1,
+            MappingBehavior::AddressDependent => 2,
+            MappingBehavior::AddressAndPortDependent => 3,
+            MappingBehavior::Unknown => 0,
+        }
+    }
+
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => MappingBehavior::EndpointIndependent,
+            2 => MappingBehavior::AddressDependent,
+            3 => MappingBehavior::AddressAndPortDependent,
+            _ => MappingBehavior::Unknown,
+        }
+    }
+}
+
+impl FilteringBehavior {
+    pub fn to_u32(self) -> u32 {
+        match self {
+            FilteringBehavior::EndpointIndependent => 1,
+            FilteringBehavior::AddressDependent => 2,
+            FilteringBehavior::AddressAndPortDependent => 3,
+            FilteringBehavior::Unknown => 0,
+        }
+    }
+
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => FilteringBehavior::EndpointIndependent,
+            2 => FilteringBehavior::AddressDependent,
+            3 => FilteringBehavior::AddressAndPortDependent,
+            _ => FilteringBehavior::Unknown,
+        }
+    }
+}
+
+impl AllocationBehavior {
+    pub fn to_u32(self) -> u32 {
+        match self {
+            AllocationBehavior::PortPreserving => 1,
+            AllocationBehavior::Sequential => 2,
+            AllocationBehavior::SequentialReverse => 3,
+            AllocationBehavior::Random => 4,
+            AllocationBehavior::Unknown => 0,
+        }
+    }
+
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => AllocationBehavior::PortPreserving,
+            2 => AllocationBehavior::Sequential,
+            3 => AllocationBehavior::SequentialReverse,
+            4 => AllocationBehavior::Random,
+            _ => AllocationBehavior::Unknown,
+        }
+    }
+}
+
 /// The three RFC 4787 axes for one endpoint's UDP path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NatCapabilities {
     pub mapping: MappingBehavior,
     pub filtering: FilteringBehavior,
@@ -248,6 +311,35 @@ impl NatCapabilities {
     /// caller passes the derivation from the on-the-wire `NatType`.
     pub fn preferred_observed(&self) -> Option<&Self> {
         (self.confidence > 0).then_some(self)
+    }
+
+    /// Whether this classification carries observed evidence (not just a
+    /// derived label). Only an observed view may override the label matrix.
+    pub fn is_observed(&self) -> bool {
+        self.confidence > 0
+    }
+
+    /// Reconstruct from the advertised `StunInfo` axes. When the peer supplied
+    /// an observed classification (confidence > 0) it is returned; otherwise
+    /// the single `udp_nat_type` label is derived.
+    pub fn from_stun_info(info: &crate::proto::common::StunInfo) -> Self {
+        let derived = NatType::try_from(info.udp_nat_type).unwrap_or(NatType::Unknown);
+        if let Some(confidence) = info.udp_nat_caps_confidence {
+            let confidence = confidence.min(100) as u8;
+            if confidence > 0 {
+                return Self {
+                    mapping: MappingBehavior::from_u32(info.udp_mapping_behavior.unwrap_or(0)),
+                    filtering: FilteringBehavior::from_u32(
+                        info.udp_filtering_behavior.unwrap_or(0),
+                    ),
+                    allocation: AllocationBehavior::from_u32(
+                        info.udp_allocation_behavior.unwrap_or(0),
+                    ),
+                    confidence,
+                };
+            }
+        }
+        Self::from_nat_type(derived)
     }
 
     /// True when the external mapping does not depend on the destination.

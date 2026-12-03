@@ -52,9 +52,14 @@ impl UdpHolePunchPeerSource for PeerManagerCore {
                 let Ok(udp_nat_type) = crate::proto::common::NatType::try_from(udp_nat_type) else {
                     return None;
                 };
+                let udp_nat_caps = route
+                    .stun_info
+                    .as_ref()
+                    .map(super::udp::NatCapabilities::from_stun_info);
                 Some(UdpPunchCandidate {
                     peer_id: route.peer_id,
                     udp_nat_type,
+                    udp_nat_caps,
                     feature_flag: route.feature_flag,
                     has_direct_connection: peer_map.has_peer(route.peer_id),
                     has_recent_traffic: self.has_recent_traffic(route.peer_id, now),

@@ -470,6 +470,20 @@ where
                 .map(|result| result.max_port() as u32)
                 .or_else(|| tcp_result.as_ref().map(|result| result.max_port() as u32))
                 .unwrap_or(0),
+            // Advertise the observed RFC 4787 axes alongside the single label
+            // so peers can select a punch method the label cannot express.
+            udp_nat_caps_confidence: udp_result
+                .as_ref()
+                .map(|result| result.nat_capabilities().confidence as u32),
+            udp_mapping_behavior: udp_result
+                .as_ref()
+                .map(|result| result.nat_capabilities().mapping.to_u32()),
+            udp_filtering_behavior: udp_result
+                .as_ref()
+                .map(|result| result.nat_capabilities().filtering.to_u32()),
+            udp_allocation_behavior: udp_result
+                .as_ref()
+                .map(|result| result.nat_capabilities().allocation.to_u32()),
         }
     }
 

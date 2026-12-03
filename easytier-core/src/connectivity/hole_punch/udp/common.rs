@@ -1,5 +1,7 @@
 use crate::{config::PeerId, proto::common::NatType};
 
+use super::nat_caps::NatCapabilities;
+
 pub const BLACKLIST_TIMEOUT_SEC: u64 = 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,6 +89,45 @@ impl UdpNatType {
         other: Self,
         disable_sym_hole_punching: bool,
     ) -> UdpPunchClientMethod {
+        self.get_punch_hole_method_with_caps(other, None, disable_sym_hole_punching)
+    }
+
+    /// Selection with the peer's **observed** RFC 4787 axes, when advertised.
+    ///
+    /// The single-label matrix cannot express combinations such as
+    /// address-dependent mapping with endpoint-independent filtering. When the
+    /// peer advertises a confident observed classification, its mapping and
+    /// filtering axes refine the choice:
+    ///
+    /// - endpoint-independent mapping + endpoint-independent filtering ⇒ a
+    ///   cone-style punch (`ConeToCone`), even when the label looks symmetric;
+    /// - address+port-dependent mapping with a **predictable** allocation ⇒ the
+    ///   easy-symmetric window prediction instead of a blind birthday sweep.
+    ///
+    /// `None` (peer does not advertise) or a zero-confidence view falls back to
+    /// the label matrix unchanged.
+    pub fn get_punch_hole_method_with_caps(
+        &self,
+        other: Self,
+        other_caps: Option<NatCapabilities>,
+        disable_sym_hole_punching: bool,
+    ) -> UdpPunchClientMethod {
+        if let Some(caps) = other_caps.filter(|caps| caps.is_observed()) {
+            use super::nat_caps::MappingBehavior as M;
+            if caps.mapping == M::EndpointIndependent
+                && caps.filtering == super::nat_caps::FilteringBehavior::EndpointIndependent
+            {
+                return UdpPunchClientMethod::ConeToCone;
+            }
+            if caps.mapping == M::AddressAndPortDependent && caps.allocation_is_predictable() {
+                if self.is_easy_sym() {
+                    return UdpPunchClientMethod::EasySymToEasySym;
+                }
+                if !self.is_open() && !self.is_unknown() {
+                    return UdpPunchClientMethod::SymToCone;
+                }
+            }
+        }
         if disable_sym_hole_punching && self.is_sym() {
             if other.is_sym() {
                 return UdpPunchClientMethod::None;
@@ -152,6 +193,26 @@ impl UdpNatType {
         disable_sym_hole_punching: bool,
     ) -> bool {
         match self.get_punch_hole_method(other, disable_sym_hole_punching) {
+            UdpPunchClientMethod::None => false,
+            UdpPunchClientMethod::ConeToCone | UdpPunchClientMethod::SymToCone => true,
+            UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => {
+                my_peer_id < dst_peer_id
+            }
+        }
+    }
+
+    /// Like [`Self::can_punch_hole_as_client`] but using the peer's observed
+    /// axes, so an un-punchable-looking label can still be attempted when the
+    /// three-axis view proves a punchable combination.
+    pub fn can_punch_hole_as_client_with_caps(
+        &self,
+        other: Self,
+        other_caps: Option<NatCapabilities>,
+        my_peer_id: PeerId,
+        dst_peer_id: PeerId,
+        disable_sym_hole_punching: bool,
+    ) -> bool {
+        match self.get_punch_hole_method_with_caps(other, other_caps, disable_sym_hole_punching) {
             UdpPunchClientMethod::None => false,
             UdpPunchClientMethod::ConeToCone | UdpPunchClientMethod::SymToCone => true,
             UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => {
@@ -352,5 +413,87 @@ mod tests {
             unknown.get_punch_hole_method(hard_sym, false),
             UdpPunchClientMethod::None
         );
+    }
+
+    #[test]
+    fn observed_axes_refine_selection() {
+        use super::super::nat_caps::{
+            AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities,
+        };
+        let cone = nat(NatType::FullCone);
+        let hard_sym = nat(NatType::Symmetric);
+        let easy_sym = nat(NatType::SymmetricEasyInc);
+
+        // A peer labelled symmetric but observed endpoint-independent on both
+        // mapping and filtering is cone-punchable under ConeToCone.
+        let open_cone = NatCapabilities {
+            mapping: MappingBehavior::EndpointIndependent,
+            filtering: FilteringBehavior::EndpointIndependent,
+            allocation: AllocationBehavior::Random,
+            confidence: 80,
+        };
+        assert_eq!(
+            hard_sym.get_punch_hole_method_with_caps(hard_sym, Some(open_cone), false),
+            UdpPunchClientMethod::ConeToCone
+        );
+
+        // Address+port-dependent mapping (symmetric) with a predictable
+        // allocation uses the prediction window, not a blind SymToSym sweep.
+        let predictable = NatCapabilities {
+            mapping: MappingBehavior::AddressAndPortDependent,
+            filtering: FilteringBehavior::AddressAndPortDependent,
+            allocation: AllocationBehavior::Sequential,
+            confidence: 80,
+        };
+        assert_eq!(
+            easy_sym.get_punch_hole_method_with_caps(hard_sym, Some(predictable), false),
+            UdpPunchClientMethod::EasySymToEasySym
+        );
+        assert_eq!(
+            hard_sym.get_punch_hole_method_with_caps(hard_sym, Some(predictable), false),
+            UdpPunchClientMethod::SymToCone
+        );
+
+        // A zero-confidence (derived) view never overrides the label matrix.
+        let derived = NatCapabilities {
+            mapping: MappingBehavior::EndpointIndependent,
+            filtering: FilteringBehavior::EndpointIndependent,
+            allocation: AllocationBehavior::Unknown,
+            confidence: 0,
+        };
+        assert_eq!(
+            cone.get_punch_hole_method_with_caps(hard_sym, Some(derived), false),
+            cone.get_punch_hole_method(hard_sym, false)
+        );
+    }
+
+    #[test]
+    fn from_stun_info_prefers_observed_axes() {
+        use super::super::nat_caps::{
+            AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities,
+        };
+        use crate::proto::common::StunInfo;
+
+        // Label says symmetric, but observed axes say endpoint-independent.
+        let info = StunInfo {
+            udp_nat_type: NatType::Symmetric as i32,
+            udp_nat_caps_confidence: Some(70),
+            udp_mapping_behavior: Some(MappingBehavior::EndpointIndependent.to_u32()),
+            udp_filtering_behavior: Some(FilteringBehavior::EndpointIndependent.to_u32()),
+            udp_allocation_behavior: Some(AllocationBehavior::Random.to_u32()),
+            ..Default::default()
+        };
+        let caps = NatCapabilities::from_stun_info(&info);
+        assert!(caps.is_observed());
+        assert_eq!(caps.mapping, MappingBehavior::EndpointIndependent);
+
+        // No advertised axes -> derive from the label.
+        let info = StunInfo {
+            udp_nat_type: NatType::Symmetric as i32,
+            ..Default::default()
+        };
+        let caps = NatCapabilities::from_stun_info(&info);
+        assert!(!caps.is_observed());
+        assert_eq!(caps.allocation, AllocationBehavior::Random);
     }
 }

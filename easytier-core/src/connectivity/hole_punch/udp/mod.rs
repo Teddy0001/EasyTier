@@ -19,15 +19,19 @@ pub(crate) use client::{
     UdpBothEasySymPunchClient, UdpHolePunchClientError, UdpSymToConePunchClient, punch_cone_to_cone,
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
+#[allow(unused_imports)]
 pub(crate) use hard_hard::{
     HardHardCoordination, HardHardOfferParameters, HardHardProbeStrategy, HardHardRole,
     HardHardV2Envelope, HardHardV2Stage, SweepSchedule, HARD_HARD_MAX_BIRTHDAY_TARGETS,
     plan_digest, punch_window, punch_window_is_usable, response_deadline_matches, start_agreement,
 };
+#[allow(unused_imports)]
 pub(crate) use predict::{LearnedPortPredictor, ModeledPortPredictor};
+#[allow(unused_imports)]
 pub use nat_caps::{
     AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities, NatObservations,
 };
+#[allow(unused_imports)]
 pub(crate) use port_model::{
     MAX_MONOTONIC_WINDOW_JUMP, MAX_MONOTONIC_WINDOW_PORTS, MappingBatch, MappingObservation,
     ModelRejection, PortModel, PortModelKind, PredictionCandidate, PredictionReason, build_model,

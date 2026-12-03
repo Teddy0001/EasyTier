@@ -573,6 +573,28 @@ impl StunNatTypeDetectResult {
             .filter(|response| response.mapped_socket_addr.is_some())
             .count()
     }
+
+    /// Classify this result's RFC 4787 three axes (observed) alongside the
+    /// derived single label. The axes are advertised to peers so they can pick
+    /// a punch method the single label cannot express.
+    pub fn nat_capabilities(&self) -> crate::connectivity::hole_punch::udp::NatCapabilities {
+        let observations = crate::connectivity::hole_punch::udp::NatObservations {
+            mapped_ports: self
+                .stun_resps
+                .iter()
+                .filter_map(|response| response.mapped_socket_addr.map(|addr| addr.port()))
+                .collect(),
+            has_ip_changed_resp: self.has_ip_changed_resp(),
+            has_port_changed_resp: self.has_port_changed_resp(),
+            is_open_internet: self.is_open_internet(),
+            is_no_pat: self.is_no_pat(),
+            multi_server: self.stun_server_count() >= 2,
+        };
+        crate::connectivity::hole_punch::udp::NatCapabilities::from_observations(
+            &observations,
+            self.nat_type(),
+        )
+    }
 }
 
 pub struct UdpNatTypeDetector<R, D: ?Sized> {

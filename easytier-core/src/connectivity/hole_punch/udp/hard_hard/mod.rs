@@ -18,6 +18,7 @@ pub mod plan;
 pub mod probe;
 pub mod wire;
 
+#[allow(unused_imports)]
 pub use plan::{
     birthday_budget, fixed_step_rendezvous_order, fixed_step_rendezvous_targets,
     predict_for_rendezvous, punch_window, punch_window_is_usable, response_deadline_matches,
@@ -26,7 +27,9 @@ pub use plan::{
     HARD_HARD_PUNCH_LEAD, HARD_HARD_RESPONSE_DEADLINE_TOLERANCE, HARD_HARD_SESSION_TTL,
     HARD_HARD_SWEEP_DEADLINE, HARD_HARD_SWEEP_INTERVAL,
 };
+#[allow(unused_imports)]
 pub use probe::{sweep_deadline, sweep_expired, sweep_interval, SweepIterator, SweepPacket};
+#[allow(unused_imports)]
 pub use wire::{
     plan_digest, start_agreement, HardHardAgreedPlan, HardHardCoordination,
     HardHardOfferParameters, HardHardProbeStrategy, HardHardRole, HardHardV2Envelope,

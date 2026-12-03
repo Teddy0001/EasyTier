@@ -12,6 +12,9 @@ use super::{
 pub struct UdpPunchCandidate {
     pub peer_id: PeerId,
     pub udp_nat_type: NatType,
+    /// Peer-advertised RFC 4787 UDP axes, when observed. Carries the peer's
+    /// three-axis classification so selection can prefer it over the label.
+    pub udp_nat_caps: Option<super::nat_caps::NatCapabilities>,
     pub feature_flag: Option<PeerFeatureFlag>,
     pub has_direct_connection: bool,
     pub has_recent_traffic: bool,
@@ -21,6 +24,8 @@ pub struct UdpPunchCandidate {
 pub struct UdpPunchTaskInfo {
     pub dst_peer_id: PeerId,
     pub dst_nat_type: UdpNatType,
+    /// The peer's observed three-axis classification, when advertised.
+    pub dst_nat_caps: Option<super::nat_caps::NatCapabilities>,
     pub my_nat_type: UdpNatType,
 }
 
@@ -65,8 +70,10 @@ where
             }
 
             let peer_nat_type = candidate.udp_nat_type.into();
-            if !my_nat_type.can_punch_hole_as_client(
+            let peer_caps = candidate.udp_nat_caps.filter(|caps| caps.is_observed());
+            if !my_nat_type.can_punch_hole_as_client_with_caps(
                 peer_nat_type,
+                peer_caps,
                 my_peer_id,
                 peer_id,
                 policy.disable_sym_hole_punching,
@@ -77,6 +84,7 @@ where
             Some(UdpPunchTaskInfo {
                 dst_peer_id: peer_id,
                 dst_nat_type: peer_nat_type,
+                dst_nat_caps: peer_caps,
                 my_nat_type,
             })
         })
@@ -92,6 +100,7 @@ mod tests {
         UdpPunchCandidate {
             peer_id,
             udp_nat_type,
+            udp_nat_caps: None,
             feature_flag: Some(PeerFeatureFlag::default()),
             has_direct_connection: false,
             has_recent_traffic: false,

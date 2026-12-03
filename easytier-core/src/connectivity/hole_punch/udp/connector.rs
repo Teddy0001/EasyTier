@@ -499,18 +499,23 @@ where
             .peer_source
             .p2p_policy_flags()
             .disable_sym_hole_punching;
-        let punch_method = item
-            .my_nat_type
-            .get_punch_hole_method(item.dst_nat_type, disable_sym_hole_punching);
-        // Record the RFC 4787 axes for diagnostics; strategy selection stays on
-        // the existing method matrix (behavior-neutral).
+        let punch_method = item.my_nat_type.get_punch_hole_method_with_caps(
+            item.dst_nat_type,
+            item.dst_nat_caps,
+            disable_sym_hole_punching,
+        );
+        // Record the RFC 4787 axes for diagnostics and selection. The peer's
+        // observed axes (item.dst_nat_caps) refine the method when advertised.
         let my_caps = NatCapabilities::from_nat_type(item.my_nat_type.into());
-        let peer_caps = NatCapabilities::from_nat_type(item.dst_nat_type.into());
+        let peer_caps = item
+            .dst_nat_caps
+            .unwrap_or_else(|| NatCapabilities::from_nat_type(item.dst_nat_type.into()));
         tracing::debug!(
             dst_peer_id = ?item.dst_peer_id,
             ?punch_method,
             my = %my_caps.label(),
             peer = %peer_caps.label(),
+            peer_observed = item.dst_nat_caps.is_some(),
             "udp punch capabilities"
         );
         match punch_method {
