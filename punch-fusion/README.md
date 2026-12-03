@@ -19,6 +19,9 @@ punch-fusion/
     execution-plan.md # 执行计划（剩余任务 + 每项验收门）
     progress.md      # 进度日志（每阶段/每次改动）
     nat-profile.md   # 实测网络画像（手机 / PC）
+    webui-official.md     # Web UI（复用官方 UI）实现与验收
+    web-console-guide.md  # 网页控制台配置项说明 + 低延迟/高带宽建议
+    android-apk-github-actions.md # 安卓 APK 云端构建（GitHub Actions）
   test/
     CHECKLIST.md     # 回归测试清单（每次改动必看）
     regression.sh    # 自动化回归（cargo check/test/build）
