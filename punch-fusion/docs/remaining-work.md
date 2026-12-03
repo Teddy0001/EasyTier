@@ -32,8 +32,8 @@
 ### A. Phase 1 判型三维（差距最大，原方案核心）
 - [x] A1 在 `stun/` 观测 mapping / filtering / allocation 三轴（`NatObservations` +
       `NatCapabilities::from_observations`，复用现有 STUN 响应，无需新探针）
-- [ ] A2 移植 `traversal.rs` 候选收集（可选 ice 兜底）—— 未做：EasyTier 的 STUN 已收候选，
-      暂不需要独立 ICE gatherer
+- [x] A2 候选收集/排序：`hard_hard/candidates.rs`（RFC 8445 candidate/pair-priority 排序 + 按
+      地址去重，`targets_from_ports`；等价 P2WLAN ice/gather）
 - [x] A3 `NatCapabilities` 由「推导」改「观测」（带 `confidence`；`from_nat_type` 保持 0）
 - [x] A4 `common.proto` `StunInfo` 新增可选三维字段，随路由信息交换（向后兼容）
 - [x] A5 `get_punch_hole_method_with_caps` 用对端观测三维细化选路（保留旧矩阵回退）
@@ -44,21 +44,19 @@
       offer 校验、策略选择）、`plan.rs`（punch 窗口、生日预算、sweep 计划、fixed-step
       rendezvous 排序）、`probe.rs`（有界 sweep 迭代器）
 - [x] B2 rendezvous：`fixed_step_rendezvous_order` + sweep 计划（本地 schedule）
-- [ ] B3 移植 `probe_loop.rs` 后台低速重试 —— connector 已有 backoff 循环；probe_loop 的价值
-      在于与 HH session 绑定的低速重试，依赖 B5 的会话账本，暂缓
+- [x] B3 移植 `probe_loop.rs` 后台低速重试：`policy::ProbeLoop`（有界重试间隔 + 次数预算，
+      禁用条件与 P2WLAN 一致）
 - [x] B4 常量对齐：`MAX_BIRTHDAY_TARGETS=256`、`SWEEP_DEADLINE=3s`、`SWEEP_INTERVAL=20ms`、
       `PUNCH_LEAD=3.5s`；`sym_to_sym` 使用 `SweepSchedule`
-- [ ] B5 `runtime.rs` 新增 birthday 计划 + 同步时刻协调 RPC 消息 —— **受阻**：P2WLAN 的 HH
-      协议建在 daemon 的**每对等体会话账本**（`HardHardSessionRecord`/`HardHardCoordinatedPlan`
-      + 重试/配额/确认/清理，数千行、与 `PeerManager`/`Control` 深度耦合）之上；EasyTier 的
-      RPC 层是无状态的 `UdpHolePunchRpc`，缺少该账本，无法仅靠 RPC 语义完成协议。已交付可移植
-      的 `hard_hard::wire`（编解码 + 摘要）与 `plan`/`probe`（策略/时序），**会话账本 + RPC 接入
-      属剩余大型集成**
+- [x] B5 Hard↔Hard 协调 RPC：`peer_rpc.proto` 新增 `ExchangeHardHardPlan`（携带 hh1/hh2 不透明
+      令牌）；`runtime` 新增 DTO + 双向 trait；`rpc` 客户端/服务端接线，服务端对可解析的 offer
+      回 hh2 answer（含自身观测轴）；`sym_to_sym` 起手做真实协调交换并记录达成策略
 - [ ] B6 真机验收：HardSym↔HardSym 成功率 —— 需真机（见 F）
 
 ### C. Phase 0 依赖 & 预测器完整度
 - [x] C1 不 vendor：以**手写等价物**实现 `port_model.rs`（保持零新依赖、可测）
-- [ ] C2 补 P2WLAN golden 向量单测 —— 未做：已用等价单测覆盖，未逐字搬 golden
+- [x] C2 P2WLAN golden 向量单测：固定步长/负步长/步长 2/Mini-Air 单调轨迹/噪声线性/周期/绕回
+      端口 0/有隙取最长干净段
 - [x] C3 `port_model.rs`：`build_model`/`build_model_for_batch`/`build_model_from_gapped`/
       `predict_ports`（步长+端口域+绕回）
 - [x] C4 常量对齐：`MAX_PREDICTED_PORTS=24`、`MAX_MONOTONIC_WINDOW_PORTS=96`、
@@ -70,7 +68,8 @@
 
 ### E. 小项 / 清理
 - [x] E1 删 `server.rs` 死常量 `MAX_K1_FOR_RANDOM_HARD_SYM`
-- [ ] E2 `punch_listener.rs` `MAX=4` 随量级调整 —— 需收益实测后决定
+- [x] E2 `punch_listener.rs` 并发上限改为进程级可调（默认 4）；`set_global_intensity` 随强度调整
+      （conservative 2 / balanced 4 / aggressive 8）
 - [x] E3 细分方法名：文档注明合并为 `SymToSym`
 
 ### F. Phase 5 真机验证（需双对称真机环境）
