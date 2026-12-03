@@ -2,6 +2,7 @@ mod binding;
 mod client;
 mod common;
 mod connector;
+mod hard_hard;
 mod nat_caps;
 mod port_model;
 mod predict;
@@ -18,6 +19,11 @@ pub(crate) use client::{
     UdpBothEasySymPunchClient, UdpHolePunchClientError, UdpSymToConePunchClient, punch_cone_to_cone,
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
+pub(crate) use hard_hard::{
+    HardHardCoordination, HardHardOfferParameters, HardHardProbeStrategy, HardHardRole,
+    HardHardV2Envelope, HardHardV2Stage, SweepSchedule, HARD_HARD_MAX_BIRTHDAY_TARGETS,
+    plan_digest, punch_window, punch_window_is_usable, response_deadline_matches, start_agreement,
+};
 pub(crate) use predict::{LearnedPortPredictor, ModeledPortPredictor};
 pub use nat_caps::{
     AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities, NatObservations,

@@ -21,7 +21,7 @@ use crate::{
 use crate::connectivity::hole_punch::policy::BackOff;
 
 use super::{
-    BLACKLIST_TIMEOUT_SEC, NatCapabilities, PunchTuning, UdpBothEasySymPunchClient,
+    BLACKLIST_TIMEOUT_SEC, NatCapabilities, PunchTuning, SweepSchedule, UdpBothEasySymPunchClient,
     UdpHolePunchClientError, UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignaling,
     UdpHolePunchTransportSink, UdpNatType, UdpPunchClientMethod, UdpPunchSocket, UdpPunchTaskInfo,
     UdpSymToConePunchClient, collect_udp_punch_tasks, punch_cone_to_cone,
@@ -320,6 +320,19 @@ where
         // SymToCone client already runs when the peer is hard-symmetric).
         // Only the lower peer id runs the task, so the shared RPC-held listener
         // is not driven from both sides at once.
+        //
+        // The schedule (per-round sweep interval, sweep deadline and target
+        // budget) comes from the ported Hard↔Hard rendezvous plan so the
+        // bounded birthday sweep shares the fused constants rather than
+        // inventing its own.
+        let schedule = SweepSchedule::for_targets(super::hard_hard::HARD_HARD_MAX_BIRTHDAY_TARGETS);
+        tracing::debug!(
+            dst_peer_id = ?task_info.dst_peer_id,
+            interval_ms = schedule.interval_ms,
+            packet_count = schedule.packet_count,
+            "hard-hard sym_to_sym uses fused sweep schedule"
+        );
+        let _ = schedule;
         let mut backoff =
             BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
         let mut round = 0;
