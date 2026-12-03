@@ -94,18 +94,19 @@ impl UdpNatType {
 
     /// Selection with the peer's **observed** RFC 4787 axes, when advertised.
     ///
-    /// The single-label matrix cannot express combinations such as
-    /// address-dependent mapping with endpoint-independent filtering. When the
-    /// peer advertises a confident observed classification, its mapping and
-    /// filtering axes refine the choice:
+    /// The single-label matrix cannot express every punchable combination. When
+    /// the peer advertises a confident observed classification whose mapping and
+    /// filtering are both endpoint-independent, the peer is effectively a cone
+    /// and a cone-style punch works even though the label looked symmetric:
+    /// the peer's mapping does not depend on the destination.
     ///
-    /// - endpoint-independent mapping + endpoint-independent filtering ⇒ a
-    ///   cone-style punch (`ConeToCone`), even when the label looks symmetric;
-    /// - address+port-dependent mapping with a **predictable** allocation ⇒ the
-    ///   easy-symmetric window prediction instead of a blind birthday sweep.
-    ///
-    /// `None` (peer does not advertise) or a zero-confidence view falls back to
-    /// the label matrix unchanged.
+    /// This deliberately only *widens* toward `ConeToCone`, the one method every
+    /// client executes regardless of the peer label. The symmetric-to-symmetric
+    /// clients branch on the advertised `NatType` label, so promoting a
+    /// label-symmetric peer to `EasySymToEasySym`/`SymToCone` from caps alone
+    /// would be executed with the wrong peer type; that refinement is left to
+    /// the task collector. `None` (peer does not advertise) or a zero-confidence
+    /// view falls back to the label matrix unchanged.
     pub fn get_punch_hole_method_with_caps(
         &self,
         other: Self,
@@ -113,19 +114,9 @@ impl UdpNatType {
         disable_sym_hole_punching: bool,
     ) -> UdpPunchClientMethod {
         if let Some(caps) = other_caps.filter(|caps| caps.is_observed()) {
-            use super::nat_caps::MappingBehavior as M;
-            if caps.mapping == M::EndpointIndependent
-                && caps.filtering == super::nat_caps::FilteringBehavior::EndpointIndependent
-            {
+            use super::nat_caps::{FilteringBehavior as F, MappingBehavior as M};
+            if caps.mapping == M::EndpointIndependent && caps.filtering == F::EndpointIndependent {
                 return UdpPunchClientMethod::ConeToCone;
-            }
-            if caps.mapping == M::AddressAndPortDependent && caps.allocation_is_predictable() {
-                if self.is_easy_sym() {
-                    return UdpPunchClientMethod::EasySymToEasySym;
-                }
-                if !self.is_open() && !self.is_unknown() {
-                    return UdpPunchClientMethod::SymToCone;
-                }
             }
         }
         if disable_sym_hole_punching && self.is_sym() {
@@ -438,7 +429,8 @@ mod tests {
         );
 
         // Address+port-dependent mapping (symmetric) with a predictable
-        // allocation uses the prediction window, not a blind SymToSym sweep.
+        // allocation stays on the label matrix: the symmetric clients branch on
+        // the peer's advertised label, so caps alone cannot re-point them.
         let predictable = NatCapabilities {
             mapping: MappingBehavior::AddressAndPortDependent,
             filtering: FilteringBehavior::AddressAndPortDependent,
@@ -447,11 +439,11 @@ mod tests {
         };
         assert_eq!(
             easy_sym.get_punch_hole_method_with_caps(hard_sym, Some(predictable), false),
-            UdpPunchClientMethod::EasySymToEasySym
+            easy_sym.get_punch_hole_method(hard_sym, false)
         );
         assert_eq!(
             hard_sym.get_punch_hole_method_with_caps(hard_sym, Some(predictable), false),
-            UdpPunchClientMethod::SymToCone
+            hard_sym.get_punch_hole_method(hard_sym, false)
         );
 
         // A zero-confidence (derived) view never overrides the label matrix.
