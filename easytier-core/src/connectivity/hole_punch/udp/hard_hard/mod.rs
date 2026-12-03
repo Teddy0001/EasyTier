@@ -17,11 +17,17 @@
 pub mod candidates;
 pub mod plan;
 pub mod probe;
+pub mod session;
 pub mod wire;
 
 #[allow(unused_imports)]
 pub use candidates::{
     order_and_dedup, pair_priority, targets_from_ports, Candidate, CandidateKind,
+};
+#[allow(unused_imports)]
+pub use session::{
+    punch_lead, respond, HandshakeRejection, HandshakeToken, HandshakeTransport,
+    HardHardAgreedStart, HardHardInitiator,
 };
 
 #[allow(unused_imports)]

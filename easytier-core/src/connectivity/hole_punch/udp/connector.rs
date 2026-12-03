@@ -33,6 +33,40 @@ pub struct UdpSymPunchLock {
     inner: Arc<Mutex<()>>,
 }
 
+/// Adapter that drives the Hard↔Hard handshake over the peer RPC.
+struct SignalingHandshakeTransport<S> {
+    signaling: std::sync::Arc<S>,
+}
+
+#[async_trait::async_trait]
+impl<S> super::hard_hard::session::HandshakeTransport for SignalingHandshakeTransport<S>
+where
+    S: UdpHolePunchSignaling + 'static,
+{
+    async fn exchange(&self, dst_peer_id: PeerId, token: String) -> Option<String> {
+        self.signaling
+            .exchange_hard_hard_plan(
+                dst_peer_id,
+                super::ExchangeHardHardPlan {
+                    token,
+                    epoch_ms: None,
+                },
+            )
+            .await
+            .ok()
+            .map(|response| response.token)
+            .filter(|token| !token.is_empty())
+    }
+}
+
+/// Monotonic milliseconds since process start, used only to order the
+/// Hard↔Hard barriers on one endpoint. The absolute value is irrelevant; only
+/// the deltas (`now + lead`) matter.
+fn monotonic_now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 /// Outcome of the Hard↔Hard rendezvous exchange at the start of `sym_to_sym`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HardHardRendezvous {
@@ -324,14 +358,15 @@ where
         Ok(())
     }
 
-    /// Exchange the Hard↔Hard coordination envelope with the peer.
+    /// Run the full Hard↔Hard handshake with the peer.
     ///
     /// The initiator builds an hh2 offer from its own observed axes; the peer's
-    /// [`UdpHolePunchInbound::exchange_hard_hard_plan`] replies with an hh2
-    /// answer carrying its own axes and the transcript digest. An empty reply
-    /// means the peer does not speak the ported protocol (or declined).
+    /// [`UdpHolePunchInbound::exchange_hard_hard_plan`] answers, and the
+    /// ported [`super::hard_hard::session`] state machine drives the
+    /// Ready/Sync barriers to an agreed start. An empty reply means the peer
+    /// does not speak the ported protocol (or declined).
     async fn hard_hard_rendezvous(&self, dst_peer_id: PeerId) -> HardHardRendezvous {
-        use super::hard_hard::{HardHardCoordination, HardHardOfferParameters, HardHardV2Envelope, HardHardV2Stage};
+        use super::hard_hard::HardHardInitiator;
 
         let my_info = self.stun.get_stun_info();
         let my_caps = NatCapabilities::from_stun_info(&my_info);
@@ -342,66 +377,30 @@ where
             _ => "unknown",
         }
         .to_string();
-        let token = format!(
-            "{:016x}{:016x}",
-            rand::random::<u64>(),
-            dst_peer_id as u64
-        );
-        let offer = HardHardCoordination {
-            v2: Some(HardHardV2Envelope {
-                stage: HardHardV2Stage::Offer,
-                local: HardHardOfferParameters {
-                    socket_count: 8,
-                    prediction_count: super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS as u8,
-                    anchor_port: 0,
-                },
-                remote: HardHardOfferParameters::default(),
-                phase: false,
-                strategy_order: 0,
-                agreement: None,
-                rtt_ms: 0,
-                uncertainty_ms: 0,
-            }),
-            role: super::HardHardRole::Initiator,
+        let token = format!("{:032x}", rand::random::<u128>());
+        let initiator = HardHardInitiator::new(
+            dst_peer_id,
             token,
-            local_network_generation: 0,
-            remote_candidate_epoch: 0,
-            local_profile_generation: 0,
-            remote_profile_generation: 0,
-            local_prediction_confidence: my_caps.confidence,
-            remote_prediction_confidence: 0,
-            local_prediction_model: my_model,
-            remote_prediction_model: "unknown".to_string(),
-            remote_network_generation: 0,
-        };
-        let request = super::ExchangeHardHardPlan {
-            token: offer.encode(),
-            epoch_ms: None,
-        };
-        let Ok(response) = self
-            .signaling
-            .exchange_hard_hard_plan(dst_peer_id, request)
-            .await
-        else {
-            return HardHardRendezvous::Declined;
-        };
-        let Some(answer) = HardHardCoordination::parse(&response.token) else {
-            return HardHardRendezvous::Declined;
-        };
-        let Some(answer_meta) = answer.v2.as_ref() else {
-            return HardHardRendezvous::Declined;
-        };
-        if answer_meta.stage != HardHardV2Stage::Answer {
-            return HardHardRendezvous::Declined;
-        }
-        let strategy = super::HardHardProbeStrategy::select_with_order(
-            offer.v2.as_ref().map(|m| m.local).unwrap_or_default(),
-            answer_meta.local,
+            8,
+            super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS as u8,
             0,
+            my_caps.confidence,
+            my_model,
+            Vec::new(),
         );
-        HardHardRendezvous::Agreed {
-            strategy,
-            peer_confidence: answer.local_prediction_confidence,
+        let transport = SignalingHandshakeTransport {
+            signaling: self.signaling.clone(),
+        };
+        let now_ms = monotonic_now_ms();
+        match initiator.run(&transport, now_ms).await {
+            Ok(start) => HardHardRendezvous::Agreed {
+                strategy: start.strategy,
+                peer_confidence: 0,
+            },
+            Err(reason) => {
+                tracing::debug!(dst_peer_id = ?dst_peer_id, reason = reason.label(), "hard-hard handshake declined");
+                HardHardRendezvous::Declined
+            }
         }
     }
 

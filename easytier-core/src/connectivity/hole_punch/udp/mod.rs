@@ -24,8 +24,11 @@ pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod}
 pub(crate) use hard_hard::{
     HardHardCoordination, HardHardOfferParameters, HardHardProbeStrategy, HardHardRole,
     HardHardV2Envelope, HardHardV2Stage, SweepSchedule, HARD_HARD_MAX_BIRTHDAY_TARGETS,
-    plan_digest, punch_window, punch_window_is_usable, response_deadline_matches, start_agreement,
+    HARD_HARD_MAX_PREDICTION_TARGETS, plan_digest, punch_window, punch_window_is_usable,
+    response_deadline_matches, start_agreement,
 };
+#[allow(unused_imports)]
+pub(crate) use hard_hard::session::respond as hard_hard_respond;
 #[allow(unused_imports)]
 pub(crate) use predict::{LearnedPortPredictor, ModeledPortPredictor};
 #[allow(unused_imports)]

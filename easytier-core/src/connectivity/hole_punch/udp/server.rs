@@ -400,35 +400,39 @@ where
         &self,
         request: ExchangeHardHardPlan,
     ) -> Result<ExchangeHardHardPlanResponse, UdpHolePunchSignalError> {
-        // The requester token is opaque and versioned; the receiver only echoes
-        // an offer it can parse so both sides agree on the same plan. When the
-        // token is absent/malformed the responder declines with an empty token.
-        let request_token = crate::connectivity::hole_punch::udp::HardHardCoordination::parse(
-            &request.token,
-        );
-        if request_token.is_none() {
-            return Ok(ExchangeHardHardPlanResponse {
-                token: String::new(),
-            });
-        }
-
+        // Drive the ported Hard↔Hard responder state machine (Offer->Answer,
+        // Ready->ReadyAck, Sync->SyncAck). Unknown/malformed tokens decline
+        // with an empty reply so the peer keeps the legacy sweep.
         let caps = self.stun.get_stun_info();
         let my_caps =
             crate::connectivity::hole_punch::udp::NatCapabilities::from_stun_info(&caps);
         let my_model = match my_caps.allocation {
             crate::connectivity::hole_punch::udp::AllocationBehavior::Sequential => "fixed_step",
-            crate::connectivity::hole_punch::udp::AllocationBehavior::SequentialReverse => {
-                "linear"
-            }
+            crate::connectivity::hole_punch::udp::AllocationBehavior::SequentialReverse => "linear",
             crate::connectivity::hole_punch::udp::AllocationBehavior::Random => "high_entropy",
             _ => "unknown",
         }
         .to_string();
-        let answer = request_token
-            .expect("checked above")
-            .as_answer(my_caps.confidence, my_model);
+        let local = crate::connectivity::hole_punch::udp::HardHardOfferParameters {
+            socket_count: 8,
+            prediction_count: crate::connectivity::hole_punch::udp::HARD_HARD_MAX_PREDICTION_TARGETS
+                as u8,
+            anchor_port: 0,
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let answer = crate::connectivity::hole_punch::udp::hard_hard_respond(
+            &request.token,
+            local,
+            my_caps.confidence,
+            my_model,
+            now_ms,
+            &[],
+        );
         Ok(ExchangeHardHardPlanResponse {
-            token: answer.encode(),
+            token: answer.unwrap_or_default(),
         })
     }
 }
