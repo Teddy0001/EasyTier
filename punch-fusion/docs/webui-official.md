@@ -63,6 +63,17 @@ easytier-web-lite --bind 127.0.0.1 --port 8919 \
 - 已知踩坑：前端 config 必须 `toBackendNetworkConfig()`；`/api_meta.js` 需返回空 origin；
   Vue 需装 `primevue/{toastservice,dialogservice,confirmationservice}` + `<Toast/>等`。
 
+## 重启自动恢复
+
+core 空白启动时网络为空。桥在**启动**与 **reconnect** 时按状态文件的
+`desired_enabled` 重放网络（`App::restore_desired()`，`load_configs` 幂等），
+故 **core/桥重启后网络自动恢复，无需手点"运行"**（PC x86_64 + 手机 aarch64 已实测）。
+
+## 配置项说明
+
+各面板配置项（基础/高级开关注解、KCP vs QUIC、ACL、三种入口对比）见
+`docs/web-console-guide.md`。
+
 ## 与手写面板的关系
 
 `punch-fusion/web/panel.py`（手写简化面板）**保留作备用**；主推本官方 UI 版。
