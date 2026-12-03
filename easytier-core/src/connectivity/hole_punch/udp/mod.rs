@@ -3,6 +3,7 @@ mod client;
 mod common;
 mod connector;
 mod nat_caps;
+mod port_model;
 mod predict;
 mod punch_listener;
 mod rpc;
@@ -17,8 +18,15 @@ pub(crate) use client::{
     UdpBothEasySymPunchClient, UdpHolePunchClientError, UdpSymToConePunchClient, punch_cone_to_cone,
 };
 pub(crate) use common::{BLACKLIST_TIMEOUT_SEC, UdpNatType, UdpPunchClientMethod};
-pub(crate) use predict::LearnedPortPredictor;
-pub use nat_caps::{AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities};
+pub(crate) use predict::{LearnedPortPredictor, ModeledPortPredictor};
+pub use nat_caps::{
+    AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities, NatObservations,
+};
+pub(crate) use port_model::{
+    MAX_MONOTONIC_WINDOW_JUMP, MAX_MONOTONIC_WINDOW_PORTS, MappingBatch, MappingObservation,
+    ModelRejection, PortModel, PortModelKind, PredictionCandidate, PredictionReason, build_model,
+    build_model_for_batch, model_is_fresh, modular_add, modular_difference, predict_ports,
+};
 pub use tuning::{PunchIntensity, PunchTuning, global_intensity, global_tuning, set_global_intensity};
 pub(crate) use connector::{UdpHolePunchConnector, UdpSymPunchLock};
 pub(crate) use punch_listener::{

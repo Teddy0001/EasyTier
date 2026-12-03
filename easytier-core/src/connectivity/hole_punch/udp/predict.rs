@@ -28,7 +28,9 @@ const PORT_BUFFER: usize = 32;
 /// Max candidates produced by one prediction pass (bounds burst size).
 /// The effective bound is [`crate::connectivity::hole_punch::udp::tuning::PunchTuning::max_predicted_ports`];
 /// this is only the compile-time fallback used where no tuning is threaded.
-pub const MAX_PREDICTED_PORTS: usize = 48;
+/// Kept equal to P2WLAN's `mapping::MAX_PREDICTED_PORTS` so both predictors
+/// share one default cap.
+pub const MAX_PREDICTED_PORTS: usize = 24;
 
 /// Wrap-normalised forward difference `b - a` over the 16-bit port ring.
 ///
@@ -368,6 +370,83 @@ impl LearnedPortPredictor {
 fn push_unique(out: &mut Vec<u16>, port: u16) {
     if port >= 1 && !out.contains(&port) {
         out.push(port);
+    }
+}
+
+/// Rolling history of a peer's freshly advertised base ports (in allocation
+/// order), modeled with the ported P2WLAN [`super::port_model`] classifier.
+///
+/// The model is the primary hypothesis: it distinguishes a fixed stride, a
+/// noisy-but-monotonic CGNAT, a periodic allocator and a high-entropy one. When
+/// the model cannot be trusted (too few samples, mixed direction), it falls
+/// back to the learned stride/direction of [`LearnedPortPredictor`], preserving
+/// the previous behavior.
+#[derive(Debug)]
+pub struct ModeledPortPredictor {
+    bases: VecDeque<u16>,
+    learner: LearnedPortPredictor,
+}
+
+/// Bounded ring of observed base ports kept for the mapping model.
+const BASE_HISTORY: usize = 32;
+
+impl Default for ModeledPortPredictor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ModeledPortPredictor {
+    pub fn new() -> Self {
+        Self {
+            bases: VecDeque::with_capacity(BASE_HISTORY),
+            learner: LearnedPortPredictor::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.bases.clear();
+        self.learner.reset();
+    }
+
+    /// Record a peer's freshly advertised base port (allocation order).
+    pub fn observe_base(&mut self, base: u16) {
+        self.bases.push_back(base);
+        if self.bases.len() > BASE_HISTORY {
+            self.bases.pop_front();
+        }
+        self.learner.observe_base(base);
+    }
+
+    /// Candidate ports around `base`, most-likely first.
+    ///
+    /// `base` is always first so a correct base wins immediately. When the model
+    /// over the observed base sequence is predictable, its ranked distribution
+    /// drives the order; otherwise the learned predictor's window is used.
+    pub fn candidates(
+        &self,
+        base: u16,
+        is_incremental: bool,
+        window: u16,
+    ) -> Vec<u16> {
+        let mut out = Vec::with_capacity(MAX_PREDICTED_PORTS + 1);
+        push_unique(&mut out, base);
+
+        let sequence: Vec<u16> = self.bases.iter().copied().collect();
+        let model = super::port_model::build_model(&sequence, None, 0);
+        if model.kind.is_predictable() {
+            for candidate in super::port_model::predict_ports(&model, base) {
+                push_unique(&mut out, candidate.port);
+            }
+            if out.len() > 1 {
+                return out;
+            }
+        }
+
+        for port in self.learner.candidates(base, is_incremental, window) {
+            push_unique(&mut out, port);
+        }
+        out
     }
 }
 

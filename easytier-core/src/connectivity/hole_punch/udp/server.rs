@@ -34,7 +34,6 @@ use super::{
     should_create_public_listener, should_retry_public_listener_selection,
 };
 
-const MAX_K1_FOR_RANDOM_HARD_SYM: u32 = 180;
 // Selection precedes local socket/STUN preparation. Match the listener's
 // selection lifetime so abandoned preparations expire without per-RPC tasks.
 const PREPARED_CONE_PUNCH_TIMEOUT: Duration = Duration::from_secs(30);

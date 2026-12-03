@@ -22,7 +22,7 @@ use crate::{
 use super::{
     SelectPunchListener, SendPunchPacketBothEasySym, SendPunchPacketCone, SendPunchPacketEasySym,
     SendPunchPacketHardSym, UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchSignaling,
-    UdpNatType, UdpPunchSocket, UdpSocketArray, LearnedPortPredictor, PunchTuning,
+    UdpNatType, UdpPunchSocket, UdpSocketArray, ModeledPortPredictor, PunchTuning,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -472,7 +472,7 @@ where
     stun: Arc<dyn StunInfoProvider>,
     /// Cross-round adaptive predictor for the peer's allocation stride. The
     /// client is long-lived, so learning persists between punch attempts.
-    predictor: StdMutex<LearnedPortPredictor>,
+    predictor: StdMutex<ModeledPortPredictor>,
     tuning: PunchTuning,
 }
 
@@ -495,7 +495,7 @@ where
             runtime,
             signaling,
             stun,
-            predictor: StdMutex::new(LearnedPortPredictor::new()),
+            predictor: StdMutex::new(ModeledPortPredictor::new()),
             tuning,
         }
     }

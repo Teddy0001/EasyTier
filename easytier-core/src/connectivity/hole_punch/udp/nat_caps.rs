@@ -57,6 +57,10 @@ pub struct NatCapabilities {
     pub mapping: MappingBehavior,
     pub filtering: FilteringBehavior,
     pub allocation: AllocationBehavior,
+    /// 0-100. `from_nat_type` derives without observation, so it reports 0; the
+    /// observation path reports a non-zero value when samples backed the axes.
+    /// Axis selection prefers a confident observed view over a derived label.
+    pub confidence: u8,
 }
 
 impl Default for NatCapabilities {
@@ -65,13 +69,41 @@ impl Default for NatCapabilities {
             mapping: MappingBehavior::Unknown,
             filtering: FilteringBehavior::Unknown,
             allocation: AllocationBehavior::Unknown,
+            confidence: 0,
         }
+    }
+}
+
+/// Observations collected by the STUN detector for one UDP path, in the form the
+/// three-axis classifier needs. Ported from P2WLAN's `detection.rs` +
+/// `mapping.rs`: mapping from cross-destination port stability, filtering from
+/// the RFC 3489 change-request responses, allocation from the port model.
+#[derive(Debug, Clone)]
+pub struct NatObservations {
+    /// Public mapped ports observed in send order (one per STUN response).
+    pub mapped_ports: Vec<u16>,
+    /// Whether a response arrived from a changed IP+port (change-request).
+    pub has_ip_changed_resp: bool,
+    /// Whether a response arrived from a changed port only.
+    pub has_port_changed_resp: bool,
+    /// Whether the local address equals the mapped address (no NAT).
+    pub is_open_internet: bool,
+    /// Whether the mapped port equals the local port (no PAT).
+    pub is_no_pat: bool,
+    /// Whether at least two distinct STUN servers answered.
+    pub multi_server: bool,
+}
+
+impl NatObservations {
+    fn has_enough_for_allocation(&self) -> bool {
+        self.mapped_ports.len() >= 3
     }
 }
 
 impl NatCapabilities {
     /// Derive the axes from the existing `NatType`. This is the compatibility
-    /// path: it never adds probes, and `Unknown` maps to all-unknown.
+    /// path: it never adds probes, and `Unknown` maps to all-unknown. The
+    /// reported `confidence` is 0 because nothing was observed directly.
     pub fn from_nat_type(nat: NatType) -> Self {
         use AllocationBehavior as A;
         use FilteringBehavior as F;
@@ -82,43 +114,140 @@ impl NatCapabilities {
                 mapping: M::EndpointIndependent,
                 filtering: F::EndpointIndependent,
                 allocation: A::Unknown,
+                confidence: 0,
             },
             NatType::NoPat => Self {
                 mapping: M::EndpointIndependent,
                 filtering: F::EndpointIndependent,
                 allocation: A::PortPreserving,
+                confidence: 0,
             },
             NatType::FullCone => Self {
                 mapping: M::EndpointIndependent,
                 filtering: F::EndpointIndependent,
                 allocation: A::Unknown,
+                confidence: 0,
             },
             NatType::Restricted => Self {
                 mapping: M::EndpointIndependent,
                 filtering: F::AddressDependent,
                 allocation: A::Unknown,
+                confidence: 0,
             },
             NatType::PortRestricted => Self {
                 mapping: M::EndpointIndependent,
                 filtering: F::AddressAndPortDependent,
                 allocation: A::Unknown,
+                confidence: 0,
             },
             NatType::Symmetric | NatType::SymUdpFirewall => Self {
                 mapping: M::AddressAndPortDependent,
                 filtering: F::AddressAndPortDependent,
                 allocation: A::Random,
+                confidence: 0,
             },
             NatType::SymmetricEasyInc => Self {
                 mapping: M::AddressAndPortDependent,
                 filtering: F::AddressAndPortDependent,
                 allocation: A::Sequential,
+                confidence: 0,
             },
             NatType::SymmetricEasyDec => Self {
                 mapping: M::AddressAndPortDependent,
                 filtering: F::AddressAndPortDependent,
                 allocation: A::SequentialReverse,
+                confidence: 0,
             },
         }
+    }
+
+    /// Classify the three axes from STUN observations plus the derived label.
+    ///
+    /// This is the observed path (item A): it is behavior-neutral for strategy
+    /// selection (which still consumes [`Self::from_nat_type`]), but it lets the
+    /// controller prefer an observed, confident view when one is available.
+    ///
+    /// - **mapping**: cross-destination port stability (RFC 4787 §4.1). All
+    ///   observed mapped ports equal ⇒ endpoint-independent; two or more
+    ///   distinct ports across destinations ⇒ address+port dependent.
+    /// - **filtering**: the CHANGE-REQUEST responses (RFC 4787 §5); when the
+    ///   server did not answer them, fall back to the derived label.
+    /// - **allocation**: the port model over the send-ordered mapped ports.
+    pub fn from_observations(observations: &NatObservations, derived: NatType) -> Self {
+        use AllocationBehavior as A;
+        use FilteringBehavior as F;
+        use MappingBehavior as M;
+
+        if observations.is_open_internet {
+            return Self {
+                mapping: M::EndpointIndependent,
+                filtering: F::EndpointIndependent,
+                allocation: if observations.is_no_pat {
+                    A::PortPreserving
+                } else {
+                    A::Unknown
+                },
+                confidence: 90,
+            };
+        }
+
+        // Mapping: endpoint-independent iff every destination saw one port.
+        let distinct_ports: std::collections::BTreeSet<u16> =
+            observations.mapped_ports.iter().copied().collect();
+        let mapping = match distinct_ports.len() {
+            0 => M::Unknown,
+            1 => M::EndpointIndependent,
+            _ => M::AddressAndPortDependent,
+        };
+
+        // Filtering: only the change-request probes can separate the cone
+        // sub-types; without them, trust the derived label.
+        let derived_caps = Self::from_nat_type(derived);
+        let filtering = if observations.has_ip_changed_resp {
+            F::EndpointIndependent
+        } else if observations.has_port_changed_resp {
+            F::AddressDependent
+        } else {
+            match derived_caps.filtering {
+                F::Unknown if mapping == M::EndpointIndependent => F::AddressAndPortDependent,
+                other => other,
+            }
+        };
+
+        // Allocation: from the port model over the send-ordered mapped ports.
+        let allocation = if mapping == M::EndpointIndependent {
+            if observations.is_no_pat {
+                A::PortPreserving
+            } else {
+                A::Unknown
+            }
+        } else if observations.has_enough_for_allocation() {
+            let model = super::port_model::build_model(&observations.mapped_ports, None, 0);
+            allocation_from_model(&model.kind)
+        } else {
+            // Without enough samples, keep the derived allocation as a hint.
+            derived_caps.allocation
+        };
+
+        let confidence = match (mapping, filtering, allocation) {
+            (M::Unknown, _, _) => 0,
+            (_, _, A::Unknown) => 50,
+            _ if observations.multi_server && observations.mapped_ports.len() >= 3 => 80,
+            _ => 60,
+        };
+
+        Self {
+            mapping,
+            filtering,
+            allocation,
+            confidence,
+        }
+    }
+
+    /// Prefer an observed, confident classification over a derived label. The
+    /// caller passes the derivation from the on-the-wire `NatType`.
+    pub fn preferred_observed(&self) -> Option<&Self> {
+        (self.confidence > 0).then_some(self)
     }
 
     /// True when the external mapping does not depend on the destination.
@@ -145,9 +274,33 @@ impl NatCapabilities {
     /// A short label for logs / diagnostics.
     pub fn label(&self) -> String {
         format!(
-            "mapping={:?} filtering={:?} allocation={:?}",
-            self.mapping, self.filtering, self.allocation
+            "mapping={:?} filtering={:?} allocation={:?} confidence={}",
+            self.mapping, self.filtering, self.allocation, self.confidence
         )
+    }
+}
+
+/// Map a port-model kind to the RFC 4787 allocation axis.
+fn allocation_from_model(kind: &super::port_model::PortModelKind) -> AllocationBehavior {
+    use super::port_model::PortModelKind as K;
+    match kind {
+        K::Stable => AllocationBehavior::PortPreserving,
+        K::FixedStep { step } | K::Linear { step } | K::NoisyLinear { step } => {
+            if *step >= 0 {
+                AllocationBehavior::Sequential
+            } else {
+                AllocationBehavior::SequentialReverse
+            }
+        }
+        K::Periodic { .. } => AllocationBehavior::Sequential,
+        K::MonotonicWindow { direction } => {
+            if *direction >= 0 {
+                AllocationBehavior::Sequential
+            } else {
+                AllocationBehavior::SequentialReverse
+            }
+        }
+        K::Unpredictable { .. } => AllocationBehavior::Random,
     }
 }
 
@@ -207,5 +360,70 @@ mod tests {
         assert!(dec.allocation_is_predictable());
         assert!(!inc.needs_birthday_sweep());
         assert!(hard.needs_birthday_sweep());
+    }
+
+    fn observations(ports: &[u16]) -> NatObservations {
+        NatObservations {
+            mapped_ports: ports.to_vec(),
+            has_ip_changed_resp: false,
+            has_port_changed_resp: false,
+            is_open_internet: false,
+            is_no_pat: false,
+            multi_server: ports.len() >= 2,
+        }
+    }
+
+    #[test]
+    fn observed_port_change_means_address_and_port_dependent_mapping() {
+        let caps = NatCapabilities::from_observations(
+            &observations(&[40000, 40001, 40002]),
+            NatType::Symmetric,
+        );
+        assert_eq!(caps.mapping, MappingBehavior::AddressAndPortDependent);
+        assert_eq!(caps.allocation, AllocationBehavior::Sequential);
+        assert!(caps.confidence > 0);
+    }
+
+    #[test]
+    fn observed_stable_ports_means_endpoint_independent_mapping() {
+        let caps = NatCapabilities::from_observations(
+            &observations(&[40000, 40000, 40000]),
+            NatType::PortRestricted,
+        );
+        assert_eq!(caps.mapping, MappingBehavior::EndpointIndependent);
+        assert_eq!(caps.filtering, FilteringBehavior::AddressAndPortDependent);
+    }
+
+    #[test]
+    fn observed_open_internet_is_endpoint_independent() {
+        let mut obs = observations(&[40000]);
+        obs.is_open_internet = true;
+        obs.is_no_pat = true;
+        let caps = NatCapabilities::from_observations(&obs, NatType::OpenInternet);
+        assert_eq!(caps.mapping, MappingBehavior::EndpointIndependent);
+        assert_eq!(caps.filtering, FilteringBehavior::EndpointIndependent);
+        assert_eq!(caps.allocation, AllocationBehavior::PortPreserving);
+        assert!(caps.preferred_observed().is_some());
+    }
+
+    #[test]
+    fn observed_random_ports_need_birthday_sweep() {
+        // Mixed direction => unpredictable allocator => random.
+        let caps = NatCapabilities::from_observations(
+            &observations(&[40000, 40002, 40001, 40004]),
+            NatType::Symmetric,
+        );
+        assert_eq!(caps.allocation, AllocationBehavior::Random);
+        assert!(caps.needs_birthday_sweep());
+    }
+
+    #[test]
+    fn derived_label_has_zero_confidence() {
+        assert_eq!(NatCapabilities::from_nat_type(NatType::Symmetric).confidence, 0);
+        assert!(
+            NatCapabilities::from_nat_type(NatType::Symmetric)
+                .preferred_observed()
+                .is_none()
+        );
     }
 }
