@@ -886,6 +886,15 @@ mod tests {
         {
             unimplemented!("not used by cone client tests")
         }
+
+        async fn exchange_hard_hard_plan(
+            &self,
+            _dst_peer_id: PeerId,
+            _request: super::super::ExchangeHardHardPlan,
+        ) -> Result<super::super::ExchangeHardHardPlanResponse, UdpHolePunchSignalError>
+        {
+            unimplemented!("not used by cone client tests")
+        }
     }
 
     #[tokio::test]
@@ -926,6 +935,8 @@ mod tests {
         hard_requests: tokio::sync::Mutex<Vec<SendPunchPacketHardSym>>,
         both_requests: tokio::sync::Mutex<Vec<SendPunchPacketBothEasySym>>,
         both_response: super::super::SendPunchPacketBothEasySymResponse,
+        hard_hard_requests: tokio::sync::Mutex<Vec<super::super::ExchangeHardHardPlan>>,
+        hard_hard_response: super::super::ExchangeHardHardPlanResponse,
         next_port_index: u32,
     }
 
@@ -1030,6 +1041,8 @@ mod tests {
                     is_busy: false,
                     base_mapped_addr: Some(SocketAddr::from(([127, 0, 0, 1], 40144))),
                 },
+                hard_hard_requests: tokio::sync::Mutex::new(Vec::new()),
+                hard_hard_response: super::super::ExchangeHardHardPlanResponse::default(),
                 next_port_index,
             }
         }
@@ -1097,6 +1110,15 @@ mod tests {
         {
             self.both_requests.lock().await.push(request);
             Ok(self.both_response.clone())
+        }
+
+        async fn exchange_hard_hard_plan(
+            &self,
+            _dst_peer_id: PeerId,
+            request: super::super::ExchangeHardHardPlan,
+        ) -> Result<super::super::ExchangeHardHardPlanResponse, UdpHolePunchSignalError> {
+            self.hard_hard_requests.lock().await.push(request);
+            Ok(self.hard_hard_response.clone())
         }
     }
 

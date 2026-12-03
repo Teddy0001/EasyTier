@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use crate::{
     config::PeerId,
     connectivity::hole_punch::udp::{
+        ExchangeHardHardPlan, ExchangeHardHardPlanResponse as CoreExchangeHardHardPlanResponse,
         SelectPunchListener, SelectPunchListenerResponse as CoreSelectPunchListenerResponse,
         SendPunchPacketBothEasySym,
         SendPunchPacketBothEasySymResponse as CoreSendPunchPacketBothEasySymResponse,
@@ -17,6 +18,7 @@ use crate::{
     proto::{
         common::Void,
         peer_rpc::{
+            ExchangeHardHardPlanRequest, ExchangeHardHardPlanResponse,
             SelectPunchListenerRequest, SelectPunchListenerResponse,
             SendPunchPacketBothEasySymRequest, SendPunchPacketBothEasySymResponse,
             SendPunchPacketConeRequest, SendPunchPacketEasySymRequest,
@@ -132,6 +134,40 @@ fn both_easy_symmetric_request_to_rpc(
         dst_port_num: request.dst_port_num,
         udp_socket_count: request.udp_socket_count,
         wait_time_ms: request.wait_time_ms,
+    }
+}
+
+fn exchange_hard_hard_plan_to_rpc(
+    request: crate::connectivity::hole_punch::udp::ExchangeHardHardPlan,
+) -> ExchangeHardHardPlanRequest {
+    ExchangeHardHardPlanRequest {
+        token: request.token,
+        epoch_ms: request.epoch_ms,
+    }
+}
+
+fn exchange_hard_hard_plan_response_from_rpc(
+    response: ExchangeHardHardPlanResponse,
+) -> crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse {
+    crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse {
+        token: response.token,
+    }
+}
+
+fn exchange_hard_hard_plan_request_from_rpc(
+    input: ExchangeHardHardPlanRequest,
+) -> crate::connectivity::hole_punch::udp::ExchangeHardHardPlan {
+    crate::connectivity::hole_punch::udp::ExchangeHardHardPlan {
+        token: input.token,
+        epoch_ms: input.epoch_ms,
+    }
+}
+
+fn exchange_hard_hard_plan_response_to_rpc(
+    response: crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse,
+) -> ExchangeHardHardPlanResponse {
+    ExchangeHardHardPlanResponse {
+        token: response.token,
     }
 }
 
@@ -316,6 +352,26 @@ where
 
         Ok(both_easy_symmetric_response_from_rpc(response))
     }
+
+    async fn exchange_hard_hard_plan(
+        &self,
+        dst_peer_id: PeerId,
+        request: crate::connectivity::hole_punch::udp::ExchangeHardHardPlan,
+    ) -> Result<
+        crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse,
+        UdpHolePunchSignalError,
+    > {
+        let response = self
+            .rpc_stub(dst_peer_id)
+            .exchange_hard_hard_plan(
+                both_easy_symmetric_controller(),
+                exchange_hard_hard_plan_to_rpc(request),
+            )
+            .await
+            .map_err(map_rpc_error)?;
+
+        Ok(exchange_hard_hard_plan_response_from_rpc(response))
+    }
 }
 
 pub(super) struct UdpHolePunchRpcEndpoint<R, T>
@@ -472,6 +528,14 @@ where
     ) -> Result<CoreSendPunchPacketBothEasySymResponse, UdpHolePunchSignalError> {
         self.inner.send_punch_packet_both_easy_sym(request).await
     }
+
+    async fn exchange_hard_hard_plan(
+        &self,
+        request: ExchangeHardHardPlan,
+    ) -> Result<CoreExchangeHardHardPlanResponse, UdpHolePunchSignalError> {
+        let response = self.inner.exchange_hard_hard_plan(request).await?;
+        Ok(response)
+    }
 }
 
 #[async_trait]
@@ -552,6 +616,19 @@ where
         .map_err(signal_error_to_rpc_error)?;
 
         Ok(both_easy_symmetric_response_to_rpc(response))
+    }
+
+    async fn exchange_hard_hard_plan(
+        &self,
+        _controller: Self::Controller,
+        input: ExchangeHardHardPlanRequest,
+    ) -> rpc_types::error::Result<ExchangeHardHardPlanResponse> {
+        let response =
+            UdpHolePunchInbound::exchange_hard_hard_plan(self, exchange_hard_hard_plan_request_from_rpc(input))
+                .await
+                .map_err(signal_error_to_rpc_error)?;
+
+        Ok(exchange_hard_hard_plan_response_to_rpc(response))
     }
 }
 
@@ -787,6 +864,30 @@ mod tests {
         assert_eq!(rpc.dst_port_num, 34000);
         assert_eq!(rpc.wait_time_ms, 2500);
         assert_eq!(both_easy_symmetric_request_from_rpc(rpc).unwrap(), request);
+    }
+
+    #[test]
+    fn exchange_hard_hard_plan_dto_round_trip() {
+        let request = CoreExchangeHardHardPlanResponse {
+            token: "hh2:AAAA".to_string(),
+        };
+        assert_eq!(
+            exchange_hard_hard_plan_response_to_rpc(request.clone()),
+            ExchangeHardHardPlanResponse {
+                token: "hh2:AAAA".to_string()
+            }
+        );
+
+        let inbound = ExchangeHardHardPlanRequest {
+            token: "hh1:i:deadbeef:1:2:3:4".to_string(),
+            epoch_ms: Some(1_700_000_000),
+        };
+        let core = exchange_hard_hard_plan_request_from_rpc(inbound);
+        assert_eq!(core.token, "hh1:i:deadbeef:1:2:3:4");
+        assert_eq!(core.epoch_ms, Some(1_700_000_000));
+        let back = exchange_hard_hard_plan_to_rpc(core);
+        assert_eq!(back.epoch_ms, Some(1_700_000_000));
+        assert_eq!(back.token, "hh1:i:deadbeef:1:2:3:4");
     }
 
     #[test]

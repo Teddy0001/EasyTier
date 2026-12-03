@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    PunchTuning, ReusableUdpPunchListener,
+    ExchangeHardHardPlan, ExchangeHardHardPlanResponse, PunchTuning, ReusableUdpPunchListener,
     SelectPunchListener, SelectPunchListenerResponse, SendPunchPacketBothEasySym,
     SendPunchPacketBothEasySymResponse, SendPunchPacketCone, SendPunchPacketEasySym,
     SendPunchPacketHardSym, SendPunchPacketHardSymResponse, UdpHolePunchInbound,
@@ -54,6 +54,7 @@ where
     sym_punch_lock: UdpSymPunchLock,
     common: Arc<UdpHolePunchServerCommon<R, T>>,
     both_easy_sym_server: UdpBothEasySymPunchServer<R, T>,
+    stun: Arc<dyn StunInfoProvider>,
     shuffled_port_vec: Arc<Vec<u16>>,
     admission: RwLock<()>,
     stopping: AtomicBool,
@@ -93,7 +94,7 @@ where
             transport_sink.clone(),
         ));
         let both_easy_sym_common =
-            Arc::new(UdpHolePunchServerCommon::new(runtime, stun, transport_sink));
+            Arc::new(UdpHolePunchServerCommon::new(runtime, stun.clone(), transport_sink));
         let both_easy_sym_server = UdpBothEasySymPunchServer::new(both_easy_sym_common);
         let mut shuffled_port_vec: Vec<u16> = (1..=65535).collect();
         shuffled_port_vec.shuffle(&mut rand::thread_rng());
@@ -102,6 +103,7 @@ where
             sym_punch_lock,
             common,
             both_easy_sym_server,
+            stun,
             shuffled_port_vec: Arc::new(shuffled_port_vec),
             admission: RwLock::new(()),
             stopping: AtomicBool::new(true),
@@ -373,6 +375,42 @@ where
             .send_punch_packet_both_easy_sym(request)
             .await
             .map_err(Self::anyhow_to_signal_error)
+    }
+
+    async fn exchange_hard_hard_plan(
+        &self,
+        request: ExchangeHardHardPlan,
+    ) -> Result<ExchangeHardHardPlanResponse, UdpHolePunchSignalError> {
+        // The requester token is opaque and versioned; the receiver only echoes
+        // an offer it can parse so both sides agree on the same plan. When the
+        // token is absent/malformed the responder declines with an empty token.
+        let request_token = crate::connectivity::hole_punch::udp::HardHardCoordination::parse(
+            &request.token,
+        );
+        if request_token.is_none() {
+            return Ok(ExchangeHardHardPlanResponse {
+                token: String::new(),
+            });
+        }
+
+        let caps = self.stun.get_stun_info();
+        let my_caps =
+            crate::connectivity::hole_punch::udp::NatCapabilities::from_stun_info(&caps);
+        let my_model = match my_caps.allocation {
+            crate::connectivity::hole_punch::udp::AllocationBehavior::Sequential => "fixed_step",
+            crate::connectivity::hole_punch::udp::AllocationBehavior::SequentialReverse => {
+                "linear"
+            }
+            crate::connectivity::hole_punch::udp::AllocationBehavior::Random => "high_entropy",
+            _ => "unknown",
+        }
+        .to_string();
+        let answer = request_token
+            .expect("checked above")
+            .as_answer(my_caps.confidence, my_model);
+        Ok(ExchangeHardHardPlanResponse {
+            token: answer.encode(),
+        })
     }
 }
 

@@ -33,6 +33,62 @@ impl BackOff {
     }
 }
 
+/// Background low-frequency retry governor.
+///
+/// Ported from P2WLAN's `direct_runtime/probe_loop.rs`. When a direct path is
+/// only reachable through an occasionally-open NAT (or the punch just missed),
+/// the connector keeps a slow background retry alive while relay still works.
+/// This bounds that retry to an explicit interval and attempt budget so it can
+/// never spin, and reports when the budget is exhausted so the caller can fall
+/// back to relay.
+#[derive(Debug, Clone)]
+pub struct ProbeLoop {
+    retry_after_ms: u64,
+    remaining: u32,
+}
+
+impl ProbeLoop {
+    /// A loop is disabled when the interval is zero or the budget is zero
+    /// (P2WLAN returns immediately in both cases).
+    pub fn new(retry_after: std::time::Duration, attempts: u32) -> Self {
+        Self {
+            retry_after_ms: retry_after.as_millis() as u64,
+            remaining: attempts,
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.retry_after_ms > 0 && self.remaining > 0
+    }
+
+    pub fn retry_after(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.retry_after_ms)
+    }
+
+    pub fn remaining(&self) -> u32 {
+        self.remaining
+    }
+
+    /// Consume one background cycle. Returns whether a probe should run now.
+    pub fn tick(&mut self) -> bool {
+        if !self.is_enabled() {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+
+    /// Sleep for one retry interval (no-op when disabled or zero).
+    pub async fn sleep(&self) {
+        if self.retry_after_ms > 0 {
+            crate::foundation::time::sleep(crate::foundation::time::Duration::from_millis(
+                self.retry_after_ms,
+            ))
+            .await;
+        }
+    }
+}
+
 pub fn should_try_p2p_with_peer(
     feature_flag: Option<&PeerFeatureFlag>,
     allow_public_server: bool,
@@ -208,5 +264,30 @@ mod tests {
             true,
             false
         ));
+    }
+
+    #[test]
+    fn probe_loop_disabled_without_interval_or_budget() {
+        assert!(!ProbeLoop::new(std::time::Duration::ZERO, 5).is_enabled());
+        assert!(!ProbeLoop::new(std::time::Duration::from_secs(1), 0).is_enabled());
+        assert!(ProbeLoop::new(std::time::Duration::from_secs(1), 5).is_enabled());
+    }
+
+    #[test]
+    fn probe_loop_consumes_budget_then_stops() {
+        let mut loop_ = ProbeLoop::new(std::time::Duration::from_secs(2), 3);
+        assert!(loop_.tick());
+        assert!(loop_.tick());
+        assert!(loop_.tick());
+        assert_eq!(loop_.remaining(), 0);
+        // Budget exhausted: no further probes.
+        assert!(!loop_.tick());
+        assert!(!loop_.is_enabled());
+    }
+
+    #[test]
+    fn probe_loop_exposes_interval() {
+        let loop_ = ProbeLoop::new(std::time::Duration::from_millis(1500), 1);
+        assert_eq!(loop_.retry_after(), std::time::Duration::from_millis(1500));
     }
 }

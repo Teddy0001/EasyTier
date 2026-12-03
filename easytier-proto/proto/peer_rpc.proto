@@ -281,6 +281,28 @@ service UdpHolePunchRpc {
   // nat4 to nat4 (both predictably)
   rpc SendPunchPacketBothEasySym(SendPunchPacketBothEasySymRequest)
       returns (SendPunchPacketBothEasySymResponse);
+
+  // Hard<->Hard rendezvous: exchange an opaque, versioned coordination token
+  // (the ported P2WLAN hh1/hh2 envelope) so both endpoint-dependent peers can
+  // agree on a strategy, offer parameters and a shared rendezvous time before
+  // sweeping. Unknown versions are rejected by the receiver, never treated as
+  // an ordinary candidate. Backward compatible: peers that never call it keep
+  // the label-matrix behavior.
+  rpc ExchangeHardHardPlan(ExchangeHardHardPlanRequest)
+      returns (ExchangeHardHardPlanResponse);
+}
+
+message ExchangeHardHardPlanRequest {
+  // Opaque, versioned coordination token (e.g. "hh1:..." / "hh2:...").
+  string token = 1;
+  // Server-clock rendezvous deadline (ms); 0 = absent/legacy.
+  optional uint64 epoch_ms = 2;
+}
+
+message ExchangeHardHardPlanResponse {
+  // The receiver's reciprocal token, or empty when it declines / does not
+  // support Hard<->Hard.
+  string token = 1;
 }
 
 message TcpHolePunchRequest { common.SocketAddr connector_mapped_addr = 1; }

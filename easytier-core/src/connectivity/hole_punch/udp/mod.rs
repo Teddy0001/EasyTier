@@ -48,7 +48,8 @@ pub(crate) use punch_listener::{
 };
 pub(crate) use rpc::UdpHolePunchRpcSource;
 pub(crate) use runtime::{
-    ProtocolUdpHolePunchTransportSink, SelectPunchListener, SelectPunchListenerResponse,
+    ExchangeHardHardPlan, ExchangeHardHardPlanResponse, ProtocolUdpHolePunchTransportSink,
+    SelectPunchListener, SelectPunchListenerResponse,
     SendPunchPacketBothEasySym, SendPunchPacketBothEasySymResponse, SendPunchPacketCone,
     SendPunchPacketEasySym, SendPunchPacketHardSym, SendPunchPacketHardSymResponse,
     UdpHolePunchInbound, UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignalError,

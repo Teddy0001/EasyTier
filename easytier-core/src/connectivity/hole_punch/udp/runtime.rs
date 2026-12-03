@@ -153,6 +153,20 @@ pub struct SendPunchPacketBothEasySymResponse {
     pub base_mapped_addr: Option<SocketAddr>,
 }
 
+/// Hard↔Hard coordination exchange: an opaque, versioned token plus an optional
+/// server-clock rendezvous deadline.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExchangeHardHardPlan {
+    pub token: String,
+    pub epoch_ms: Option<u64>,
+}
+
+/// The peer's reciprocal coordination token (empty when it declines).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExchangeHardHardPlanResponse {
+    pub token: String,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum UdpHolePunchSignalError {
     #[error("invalid service key")]
@@ -200,6 +214,12 @@ pub trait UdpHolePunchSignaling: Send + Sync {
         dst_peer_id: crate::config::PeerId,
         request: SendPunchPacketBothEasySym,
     ) -> Result<SendPunchPacketBothEasySymResponse, UdpHolePunchSignalError>;
+
+    async fn exchange_hard_hard_plan(
+        &self,
+        dst_peer_id: crate::config::PeerId,
+        request: ExchangeHardHardPlan,
+    ) -> Result<ExchangeHardHardPlanResponse, UdpHolePunchSignalError>;
 }
 
 #[async_trait]
@@ -228,6 +248,11 @@ pub trait UdpHolePunchInbound: Send + Sync {
         &self,
         request: SendPunchPacketBothEasySym,
     ) -> Result<SendPunchPacketBothEasySymResponse, UdpHolePunchSignalError>;
+
+    async fn exchange_hard_hard_plan(
+        &self,
+        request: ExchangeHardHardPlan,
+    ) -> Result<ExchangeHardHardPlanResponse, UdpHolePunchSignalError>;
 }
 
 #[async_trait]

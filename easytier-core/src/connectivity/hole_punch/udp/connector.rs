@@ -33,6 +33,18 @@ pub struct UdpSymPunchLock {
     inner: Arc<Mutex<()>>,
 }
 
+/// Outcome of the Hard↔Hard rendezvous exchange at the start of `sym_to_sym`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HardHardRendezvous {
+    /// The peer answered with a parsed plan.
+    Agreed {
+        strategy: super::HardHardProbeStrategy,
+        peer_confidence: u8,
+    },
+    /// The peer is absent, unsupported, or declined.
+    Declined,
+}
+
 impl UdpSymPunchLock {
     pub(crate) async fn lock(&self) -> OwnedMutexGuard<()> {
         self.inner.clone().lock_owned().await
@@ -312,6 +324,87 @@ where
         Ok(())
     }
 
+    /// Exchange the Hard↔Hard coordination envelope with the peer.
+    ///
+    /// The initiator builds an hh2 offer from its own observed axes; the peer's
+    /// [`UdpHolePunchInbound::exchange_hard_hard_plan`] replies with an hh2
+    /// answer carrying its own axes and the transcript digest. An empty reply
+    /// means the peer does not speak the ported protocol (or declined).
+    async fn hard_hard_rendezvous(&self, dst_peer_id: PeerId) -> HardHardRendezvous {
+        use super::hard_hard::{HardHardCoordination, HardHardOfferParameters, HardHardV2Envelope, HardHardV2Stage};
+
+        let my_info = self.stun.get_stun_info();
+        let my_caps = NatCapabilities::from_stun_info(&my_info);
+        let my_model = match my_caps.allocation {
+            super::AllocationBehavior::Sequential => "fixed_step",
+            super::AllocationBehavior::SequentialReverse => "linear",
+            super::AllocationBehavior::Random => "high_entropy",
+            _ => "unknown",
+        }
+        .to_string();
+        let token = format!(
+            "{:016x}{:016x}",
+            rand::random::<u64>(),
+            dst_peer_id as u64
+        );
+        let offer = HardHardCoordination {
+            v2: Some(HardHardV2Envelope {
+                stage: HardHardV2Stage::Offer,
+                local: HardHardOfferParameters {
+                    socket_count: 8,
+                    prediction_count: super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS as u8,
+                    anchor_port: 0,
+                },
+                remote: HardHardOfferParameters::default(),
+                phase: false,
+                strategy_order: 0,
+                agreement: None,
+                rtt_ms: 0,
+                uncertainty_ms: 0,
+            }),
+            role: super::HardHardRole::Initiator,
+            token,
+            local_network_generation: 0,
+            remote_candidate_epoch: 0,
+            local_profile_generation: 0,
+            remote_profile_generation: 0,
+            local_prediction_confidence: my_caps.confidence,
+            remote_prediction_confidence: 0,
+            local_prediction_model: my_model,
+            remote_prediction_model: "unknown".to_string(),
+            remote_network_generation: 0,
+        };
+        let request = super::ExchangeHardHardPlan {
+            token: offer.encode(),
+            epoch_ms: None,
+        };
+        let Ok(response) = self
+            .signaling
+            .exchange_hard_hard_plan(dst_peer_id, request)
+            .await
+        else {
+            return HardHardRendezvous::Declined;
+        };
+        let Some(answer) = HardHardCoordination::parse(&response.token) else {
+            return HardHardRendezvous::Declined;
+        };
+        let Some(answer_meta) = answer.v2.as_ref() else {
+            return HardHardRendezvous::Declined;
+        };
+        if answer_meta.stage != HardHardV2Stage::Answer {
+            return HardHardRendezvous::Declined;
+        }
+        let strategy = super::HardHardProbeStrategy::select_with_order(
+            offer.v2.as_ref().map(|m| m.local).unwrap_or_default(),
+            answer_meta.local,
+            0,
+        );
+        HardHardRendezvous::Agreed {
+            strategy,
+            peer_confidence: answer.local_prediction_confidence,
+        }
+    }
+
     #[tracing::instrument(skip(self))]
     async fn sym_to_sym(self: Arc<Self>, task_info: UdpPunchTaskInfo) -> Result<(), Error> {
         // Both endpoints are sym/NAT4, so neither side can hand over a stable
@@ -333,6 +426,26 @@ where
             "hard-hard sym_to_sym uses fused sweep schedule"
         );
         let _ = schedule;
+
+        // Hard↔Hard rendezvous exchange: offer our observed axes and, when the
+        // peer answers, log the agreed strategy. Only the lower peer id runs
+        // this task, and the peer only answers if it also supports the ported
+        // protocol. Unknown/absent answer keeps the legacy sweep.
+        match self
+            .hard_hard_rendezvous(task_info.dst_peer_id)
+            .await
+        {
+            HardHardRendezvous::Agreed { strategy, .. } => tracing::debug!(
+                dst_peer_id = ?task_info.dst_peer_id,
+                ?strategy,
+                "hard-hard rendezvous agreed"
+            ),
+            HardHardRendezvous::Declined => tracing::debug!(
+                dst_peer_id = ?task_info.dst_peer_id,
+                "hard-hard rendezvous declined by peer; using legacy sweep"
+            ),
+        }
+
         let mut backoff =
             BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
         let mut round = 0;
