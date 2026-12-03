@@ -44,11 +44,16 @@
       offer 校验、策略选择）、`plan.rs`（punch 窗口、生日预算、sweep 计划、fixed-step
       rendezvous 排序）、`probe.rs`（有界 sweep 迭代器）
 - [x] B2 rendezvous：`fixed_step_rendezvous_order` + sweep 计划（本地 schedule）
-- [ ] B3 移植 `probe_loop.rs` 后台低速重试 —— 未做：connector 已有 backoff 循环
+- [ ] B3 移植 `probe_loop.rs` 后台低速重试 —— connector 已有 backoff 循环；probe_loop 的价值
+      在于与 HH session 绑定的低速重试，依赖 B5 的会话账本，暂缓
 - [x] B4 常量对齐：`MAX_BIRTHDAY_TARGETS=256`、`SWEEP_DEADLINE=3s`、`SWEEP_INTERVAL=20ms`、
       `PUNCH_LEAD=3.5s`；`sym_to_sym` 使用 `SweepSchedule`
-- [ ] B5 `runtime.rs` 新增 birthday 计划 + 同步时刻协调 RPC 消息 —— 未做：`hard_hard::wire`
-      已提供 `HardHardCoordination` 编解码，接入新 RPC 属剩余集成
+- [ ] B5 `runtime.rs` 新增 birthday 计划 + 同步时刻协调 RPC 消息 —— **受阻**：P2WLAN 的 HH
+      协议建在 daemon 的**每对等体会话账本**（`HardHardSessionRecord`/`HardHardCoordinatedPlan`
+      + 重试/配额/确认/清理，数千行、与 `PeerManager`/`Control` 深度耦合）之上；EasyTier 的
+      RPC 层是无状态的 `UdpHolePunchRpc`，缺少该账本，无法仅靠 RPC 语义完成协议。已交付可移植
+      的 `hard_hard::wire`（编解码 + 摘要）与 `plan`/`probe`（策略/时序），**会话账本 + RPC 接入
+      属剩余大型集成**
 - [ ] B6 真机验收：HardSym↔HardSym 成功率 —— 需真机（见 F）
 
 ### C. Phase 0 依赖 & 预测器完整度

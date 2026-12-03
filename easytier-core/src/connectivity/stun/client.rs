@@ -1053,4 +1053,58 @@ mod tests {
             crate::socket::udp::UdpSocketPurpose::StunProbe
         );
     }
+
+    fn bind_response(mapped: SocketAddr) -> BindRequestResponse {
+        BindRequestResponse {
+            local_addr: "0.0.0.0:40000".parse().unwrap(),
+            stun_server_addr: "1.2.3.4:3478".parse().unwrap(),
+            recv_from_addr: "1.2.3.4:3478".parse().unwrap(),
+            mapped_socket_addr: Some(mapped),
+            changed_socket_addr: None,
+            change_ip: false,
+            change_port: false,
+            real_ip_changed: false,
+            real_port_changed: false,
+            latency_us: 0,
+        }
+    }
+
+    #[test]
+    fn nat_capabilities_observe_distinct_ports_as_symmetric() {
+        // Two STUN servers (different recv_from) seeing two distinct mapped
+        // ports => address+port dependent mapping, sequential allocation.
+        let mut first = bind_response("9.9.9.9:40000".parse().unwrap());
+        first.recv_from_addr = "1.2.3.4:3478".parse().unwrap();
+        let mut second = bind_response("9.9.9.9:40001".parse().unwrap());
+        second.recv_from_addr = "5.6.7.8:3478".parse().unwrap();
+        let result = StunNatTypeDetectResult::new(
+            StunTransport::Udp,
+            "0.0.0.0:40000".parse().unwrap(),
+            vec![first, second],
+        );
+        let caps = result.nat_capabilities();
+        assert_eq!(
+            caps.mapping,
+            crate::connectivity::hole_punch::udp::MappingBehavior::AddressAndPortDependent
+        );
+    }
+
+    #[test]
+    fn nat_capabilities_observe_stable_port_as_endpoint_independent() {
+        let mut first = bind_response("9.9.9.9:40000".parse().unwrap());
+        first.recv_from_addr = "1.2.3.4:3478".parse().unwrap();
+        let mut second = bind_response("9.9.9.9:40000".parse().unwrap());
+        second.recv_from_addr = "5.6.7.8:3478".parse().unwrap();
+        let result = StunNatTypeDetectResult::new(
+            StunTransport::Udp,
+            "0.0.0.0:40000".parse().unwrap(),
+            vec![first, second],
+        );
+        let caps = result.nat_capabilities();
+        assert_eq!(
+            caps.mapping,
+            crate::connectivity::hole_punch::udp::MappingBehavior::EndpointIndependent
+        );
+        assert!(caps.confidence > 0);
+    }
 }

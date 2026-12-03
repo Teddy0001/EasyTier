@@ -13,6 +13,9 @@
 | — | `05b3660f` | **自适应端口预测器**（P2WLAN 移植）：步长 EWMA + 反向检测，接入 `BothEasySym`，跨轮持久。 |
 | — | `18a18864` | `BothEasySym` 由 ±20 单点 → 外扩交织窗口扫描。 |
 | — | `e067c71b` | `EasySym→Cone` 扫描宽度 50 → 256；扫描函数提到公共模块。 |
+| T9 | `06b6d408` | **P2WLAN 端口分配模型移植**：`port_model.rs`（FixedStep/Linear/NoisyLinear/MonotonicWindow/Periodic/Stable/Unpredictable + 有隙批降级）；`ModeledPortPredictor` 模型优先、学习回退；常量对齐 24/96/512。 |
+| T10 | `43d9be26` | **三维判型上线（观测）**：`NatCapabilities::from_observations`（mapping 由跨目的端口稳定性、filtering 由 CHANGE-REQUEST、allocation 由端口模型）；`common.proto` `StunInfo` 新增可选三维字段随身；`get_punch_hole_method_with_caps` 用对端观测轴把"标签对称但实测锥形"的对端放行 `ConeToCone`；未观测（confidence=0）回退旧矩阵。 |
+| T11 | `5ba231e3` | **Hard↔Hard 可移植核心**：`udp/hard_hard/`（hh1 文本 + 90B hh2 base64 编解码、offer 校验、策略选择、punch 窗口、生日预算、sweep 计划与有界迭代器、fixed-step rendezvous 排序）；`sym_to_sym` 用 `SweepSchedule` 取统一常量。 |
 
 ## 工程/回归设施
 
@@ -42,7 +45,9 @@ TCP 打洞、IPv6、UPnP/NAT-PMP、`peers/`、`gateway/`、native 层、proto `N
 
 - T3 的 `start_delay_ms` 为 proto3 `optional`：旧对端不支持时缺省=0，即**立即开火**（旧行为）。
 - T1/T2/T4 不改变默认行为：默认强度=历史值；`SymToSym` 仅在双方均为对称时启用，失败仍回落 relay。
-- T4 的 `NatCapabilities` 是内部诊断结构，不上线。
+- T4/T10 的三维：`from_nat_type` 纯推导（confidence=0，仅诊断）；`from_observations` 才带观测证据。
+- T10 的 `StunInfo` 三维字段为 proto3 `optional`，旧对端不广告 → `from_stun_info` 回退单标签；选路仅在**观测置信**且**只向 `ConeToCone` 放宽**（该法所有客户端都执行），不把标签对称的对端改画成别的对称法。
+- T11 的 `hard_hard::wire` 是保留命名空间（`hh<digits>:`）：未知版本被拒绝，不会误当普通候选。
 
 ## 已知盲区（待环境）
 
