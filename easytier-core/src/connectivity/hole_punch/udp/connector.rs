@@ -70,13 +70,19 @@ fn monotonic_now_ms() -> u64 {
 /// Outcome of the Hard↔Hard rendezvous exchange at the start of `sym_to_sym`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HardHardRendezvous {
-    /// The peer answered with a parsed plan.
+    /// The peer answered and both sides agreed a start.
     Agreed {
         strategy: super::HardHardProbeStrategy,
-        peer_confidence: u8,
+        start_at_ms: u64,
     },
     /// The peer is absent, unsupported, or declined.
     Declined,
+}
+
+/// A stable per-peer token for the local ledger. The wire token is random per
+/// session; the ledger key only needs to be unique per peer on this endpoint.
+fn self_peer_token(dst_peer_id: PeerId) -> String {
+    format!("local-{dst_peer_id:08x}")
 }
 
 impl UdpSymPunchLock {
@@ -156,6 +162,9 @@ where
     stun: Arc<dyn StunInfoProvider>,
     sym_punch_lock: UdpSymPunchLock,
     blacklist: UdpHolePunchBlacklist,
+    /// Per-endpoint Hard↔Hard session ledger (ported from P2WLAN). Sessions are
+    /// claimed, driven through the barrier and retired under a lock.
+    hard_hard_ledger: Mutex<super::hard_hard::HardHardLedger>,
     try_cone_before_sym: Arc<AtomicBool>,
     pub sym_to_cone_client: UdpSymToConePunchClient<R, S>,
     pub both_easy_sym_client: UdpBothEasySymPunchClient<R, S>,
@@ -177,6 +186,7 @@ where
             stun: parts.stun.clone(),
             sym_punch_lock: parts.sym_punch_lock.clone(),
             blacklist: UdpHolePunchBlacklist::new(),
+            hard_hard_ledger: Mutex::new(super::hard_hard::HardHardLedger::new()),
             try_cone_before_sym: Arc::new(AtomicBool::new(
                 parts.try_cone_before_sym.load(Ordering::Relaxed),
             )),
@@ -395,13 +405,79 @@ where
         match initiator.run(&transport, now_ms).await {
             Ok(start) => HardHardRendezvous::Agreed {
                 strategy: start.strategy,
-                peer_confidence: 0,
+                start_at_ms: start.start_at_ms,
             },
             Err(reason) => {
                 tracing::debug!(dst_peer_id = ?dst_peer_id, reason = reason.label(), "hard-hard handshake declined");
                 HardHardRendezvous::Declined
             }
         }
+    }
+
+    /// Build the authoritative session-ledger record for an agreed handshake.
+    fn build_hard_hard_record(
+        &self,
+        dst_peer_id: PeerId,
+        token: &str,
+        strategy: super::HardHardProbeStrategy,
+        start_at_ms: u64,
+        now_ms: u64,
+    ) -> Option<super::hard_hard::HardHardSessionRecord> {
+        use super::hard_hard::{
+            HardHardAgreedPlan, HardHardCoordinatedPlan, HardHardFreshSocketIdentity,
+            HardHardLedger, HardHardOfferParameters, HardHardRole,
+        };
+        let offer = HardHardOfferParameters {
+            socket_count: 8,
+            prediction_count: super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS as u8,
+            anchor_port: 0,
+        };
+        let plan = HardHardCoordinatedPlan {
+            strategy_order: 0,
+            local_offer: offer,
+            remote_offer: Some(offer),
+            local_registration_seq: 1,
+            remote_registration_seq: 1,
+            phase: false,
+            canonical_server_deadline: start_at_ms,
+            scheduled_start_ms: start_at_ms,
+            forecast_first_send_deadline_ms: start_at_ms,
+            agreement: Some(HardHardAgreedPlan {
+                strategy,
+                digest: [0; 16],
+            }),
+            ready_received: true,
+            ready_ack_received: true,
+            ready_retransmitted: false,
+            ready_rtt_ms: None,
+            sync_uncertainty_ms: 50,
+            start_server_time_ms: Some(start_at_ms),
+            start_ack_received: true,
+            start_ack_queued: true,
+        };
+        let peer_id = dst_peer_id.to_string();
+        let fresh_socket = HardHardFreshSocketIdentity {
+            peer_id: peer_id.clone(),
+            session_token: token.to_string(),
+            network_generation: 1,
+            remote_candidate_epoch: 1,
+            local_profile_generation: 1,
+            remote_profile_generation: 1,
+            punch_generation: 1,
+            socket_index: 0,
+            socket_local_endpoint: "0.0.0.0:0".parse().ok()?,
+        };
+        Some(HardHardLedger::new_record(
+            format!("hh-{token}"),
+            token.to_string(),
+            peer_id,
+            HardHardRole::Initiator,
+            plan,
+            Vec::new(),
+            fresh_socket,
+            start_at_ms,
+            now_ms.saturating_add(super::hard_hard::HARD_HARD_SESSION_TTL.as_millis() as u64),
+        ))
     }
 
     #[tracing::instrument(skip(self))]
@@ -426,19 +502,36 @@ where
         );
         let _ = schedule;
 
-        // Hard↔Hard rendezvous exchange: offer our observed axes and, when the
-        // peer answers, log the agreed strategy. Only the lower peer id runs
-        // this task, and the peer only answers if it also supports the ported
-        // protocol. Unknown/absent answer keeps the legacy sweep.
-        match self
-            .hard_hard_rendezvous(task_info.dst_peer_id)
-            .await
-        {
-            HardHardRendezvous::Agreed { strategy, .. } => tracing::debug!(
-                dst_peer_id = ?task_info.dst_peer_id,
-                ?strategy,
-                "hard-hard rendezvous agreed"
-            ),
+        // Hard↔Hard rendezvous exchange: run the ported handshake and, on
+        // agreement, claim an authoritative session-ledger entry. Only the
+        // lower peer id runs this task, and the peer only answers if it also
+        // supports the ported protocol. Unknown/absent answer keeps the legacy
+        // sweep without a ledger entry.
+        match self.hard_hard_rendezvous(task_info.dst_peer_id).await {
+            HardHardRendezvous::Agreed {
+                strategy,
+                start_at_ms,
+            } => {
+                tracing::debug!(
+                    dst_peer_id = ?task_info.dst_peer_id,
+                    ?strategy,
+                    start_at_ms,
+                    "hard-hard rendezvous agreed; claiming session"
+                );
+                let token = self_peer_token(task_info.dst_peer_id);
+                let mut ledger = self.hard_hard_ledger.lock().await;
+                let now_ms = monotonic_now_ms();
+                if let Some(record) = self.build_hard_hard_record(
+                    task_info.dst_peer_id,
+                    &token,
+                    strategy,
+                    start_at_ms,
+                    now_ms,
+                ) {
+                    ledger.insert(record);
+                    ledger.mark_sweeping(&task_info.dst_peer_id.to_string(), &token);
+                }
+            }
             HardHardRendezvous::Declined => tracing::debug!(
                 dst_peer_id = ?task_info.dst_peer_id,
                 "hard-hard rendezvous declined by peer; using legacy sweep"
@@ -476,6 +569,14 @@ where
             {
                 break;
             }
+        }
+
+        // Retire/clean the session ledger entry claimed for this peer.
+        {
+            let now_ms = monotonic_now_ms();
+            let mut ledger = self.hard_hard_ledger.lock().await;
+            ledger.retire(&task_info.dst_peer_id.to_string(), &self_peer_token(task_info.dst_peer_id));
+            ledger.cleanup(now_ms);
         }
 
         Ok(())
