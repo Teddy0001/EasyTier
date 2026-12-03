@@ -18,6 +18,11 @@
 | T11 | `5ba231e3` | **Hard↔Hard 可移植核心**：`udp/hard_hard/`（hh1 文本 + 90B hh2 base64 编解码、offer 校验、策略选择、punch 窗口、生日预算、sweep 计划与有界迭代器、fixed-step rendezvous 排序）；`sym_to_sym` 用 `SweepSchedule` 取统一常量。 |
 | T12 | `13b48e70` | **候选排序 + golden 向量 + 监听上限可调**：`hard_hard/candidates.rs`（RFC 8445 pair-priority 排序/去重，等价 P2WLAN ice/gather）；`port_model` golden 向量单测；`punch_listener` 上限进程级可调（随强度 2/4/8）。 |
 | T13 | `c181c29d` | **Hard↔Hard 协调 RPC + 后台重试**：`peer_rpc.proto` `ExchangeHardHardPlan`（hh1/hh2 不透明令牌）；`runtime`/`rpc`/`server` 双向接线，服务端对可解析 offer 回 hh2 answer；`sym_to_sym` 起手真实协调交换；`policy::ProbeLoop` 有界后台重试。 |
+| T14 | `port_model` | **P2WLAN 预测器补全**：`predict_ports_for_elapsed`（CGNAT 消费窗口）+ `predict_ports_with_learning`（跨批步长）+ `infer_allocation_model`（准入视图）。 |
+| T15 | — | **OpenP2P 量级/偏移**：`openp2p.rs`（800 / 65532 / `+2`），server 洗牌池按其偏移。 |
+| T16 | — | **端口预测上线**：`SendPunchPacketEasySymRequest.predicted_ports`（可选）；client 训练端口模型并发送排名窗口，server 优先扫描。 |
+| T17 | — | **Hard↔Hard 握手状态机**：`hard_hard/session.rs`（initiator/responder/agreement/confirmation，Offer/Ready/Sync 三段栅栏），`sym_to_sym` 起手跑完整握手，服务端跑 responder。 |
+| T18 | — | **成对策略规划**：`traversal.rs` `plan_traversal`（证据优先的策略顺序 + 回退），connector 用它解释每个候选（默认行为不变）。 |
 
 ## 工程/回归设施
 

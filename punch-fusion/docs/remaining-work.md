@@ -80,10 +80,22 @@
       （conservative 2 / balanced 4 / aggressive 8）
 - [x] E3 细分方法名：文档注明合并为 `SymToSym`
 
+### G. 原案其余源码（本轮补齐）
+- [x] G1 `udp/traversal.rs`：`plan_traversal` 成对策略规划（证据优先的尝试顺序 + 回退），
+      connector 用它解释每个候选（默认行为不变）
+- [x] G2 `port_model.rs`：`predict_ports_for_elapsed` + `predict_ports_with_learning` +
+      `infer_allocation_model`（C5/C6）
+- [x] G3 `openp2p.rs`：`SYMMETRIC_HANDSHAKE_NUM=800` / `PERM_PORT_SPACE=65532` / `+2` 偏移（C7）
+
 ### F. Phase 5 真机验证（需双对称真机环境）
 - [ ] F1 双对称环境注册 hard↔hard / easy↔easy 成功率/耗时/发包量
 - [ ] F2 IPv6 直连实测
 - [ ] F3 随机硬对称 + 运营商掐 UDP 的 fallback 验证
 
-> 代码侧（A/B/C/D/E）已完成到「可编译 + 单测绿」；**A6/B6/F\*** 属真机验收门，
-> 需双端对称网络环境，本机不具备。
+> **代码侧（A/B/C/D/E/G）已全部完成到「可编译 + 单测绿」**（`hole_punch` 175 单测、
+> `easytier-core` 1104 单测全绿）。仅剩 **A6 / B7 / F\*** 属**真机验收门**，需双端对称网络
+> 环境，本机不具备。
+>
+> 与原案的**剩余诚实差距**：P2WLAN 的 per-peer 会话**账本**（`HardHardSessionRecord` 的重试/
+> 配额/清理，数千行、与 PeerManager/Control 深度耦合）未照搬——本仓以无状态握手状态机 +
+> 每本地任务 backoff 覆盖同一协议语义；如需逐字段对齐账本，属后续独立大型集成。
