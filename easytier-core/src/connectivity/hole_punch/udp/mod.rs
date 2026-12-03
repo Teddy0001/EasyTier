@@ -13,6 +13,7 @@ mod runtime;
 mod server;
 mod socket_array;
 mod task;
+mod traversal;
 mod tuning;
 
 pub(crate) use binding::CoreUdpHolePunchService;
@@ -48,6 +49,11 @@ pub(crate) use port_model::{
     predict_ports_with_learning,
 };
 pub use tuning::{PunchIntensity, PunchTuning, global_intensity, global_tuning, set_global_intensity};
+#[allow(unused_imports)]
+pub(crate) use traversal::{
+    plan_traversal, NetworkHint, TraversalCapability, TraversalContext, TraversalFallback,
+    TraversalPlan, TraversalStrategy,
+};
 pub(crate) use connector::{UdpHolePunchConnector, UdpSymPunchLock};
 pub(crate) use punch_listener::{
     DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,

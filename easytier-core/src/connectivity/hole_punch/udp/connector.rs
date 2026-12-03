@@ -24,7 +24,7 @@ use super::{
     BLACKLIST_TIMEOUT_SEC, NatCapabilities, PunchTuning, SweepSchedule, UdpBothEasySymPunchClient,
     UdpHolePunchClientError, UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignaling,
     UdpHolePunchTransportSink, UdpNatType, UdpPunchClientMethod, UdpPunchSocket, UdpPunchTaskInfo,
-    UdpSymToConePunchClient, collect_udp_punch_tasks, punch_cone_to_cone,
+    UdpSymToConePunchClient, collect_udp_punch_tasks, plan_traversal, punch_cone_to_cone,
     should_blacklist_signal_error,
 };
 
@@ -622,12 +622,28 @@ where
         let peer_caps = item
             .dst_nat_caps
             .unwrap_or_else(|| NatCapabilities::from_nat_type(item.dst_nat_type.into()));
+        // The pairwise planner (ported from P2WLAN traversal.rs) explains the
+        // chosen attempt and its fallback. Diagnostics only: the method matrix
+        // above still owns the dispatch, so default behavior is unchanged.
+        let plan = super::plan_traversal(
+            &my_caps,
+            &peer_caps,
+            &super::TraversalContext {
+                relay_available: true,
+                remote_profile_fresh: item.dst_nat_caps.is_some(),
+                bounded_birthday_allowed: true,
+                ..Default::default()
+            },
+        );
         tracing::debug!(
             dst_peer_id = ?item.dst_peer_id,
             ?punch_method,
             my = %my_caps.label(),
             peer = %peer_caps.label(),
             peer_observed = item.dst_nat_caps.is_some(),
+            planned = plan.strategy.label(),
+            planned_capability = ?plan.capability,
+            plan_reason = plan.reason_code,
             "udp punch capabilities"
         );
         match punch_method {

@@ -42,16 +42,17 @@
 ### B. Phase 4 双对称 hard_hard 整层（次大缺口）
 - [x] B1 新增 `udp/hard_hard/`：`wire.rs`（hh1 文本 + 90B hh2 base64、agreement/start 摘要、
       offer 校验、策略选择）、`plan.rs`（punch 窗口、生日预算、sweep 计划、fixed-step
-      rendezvous 排序）、`probe.rs`（有界 sweep 迭代器）
+      rendezvous 排序）、`probe.rs`（有界 sweep 迭代器）、`candidates.rs`（RFC8445 排序）、
+      `session.rs`（initiator/responder 握手状态机）
 - [x] B2 rendezvous：`fixed_step_rendezvous_order` + sweep 计划（本地 schedule）
-- [x] B3 移植 `probe_loop.rs` 后台低速重试：`policy::ProbeLoop`（有界重试间隔 + 次数预算，
-      禁用条件与 P2WLAN 一致）
+- [x] B3 `policy::ProbeLoop` 有界后台重试
 - [x] B4 常量对齐：`MAX_BIRTHDAY_TARGETS=256`、`SWEEP_DEADLINE=3s`、`SWEEP_INTERVAL=20ms`、
       `PUNCH_LEAD=3.5s`；`sym_to_sym` 使用 `SweepSchedule`
-- [x] B5 Hard↔Hard 协调 RPC：`peer_rpc.proto` 新增 `ExchangeHardHardPlan`（携带 hh1/hh2 不透明
-      令牌）；`runtime` 新增 DTO + 双向 trait；`rpc` 客户端/服务端接线，服务端对可解析的 offer
-      回 hh2 answer（含自身观测轴）；`sym_to_sym` 起手做真实协调交换并记录达成策略
-- [ ] B6 真机验收：HardSym↔HardSym 成功率 —— 需真机（见 F）
+- [x] B5 Hard↔Hard 协调 RPC：`ExchangeHardHardPlan` + DTO + 双向 trait + 客户端/服务端接线
+- [x] B6 **握手状态机**：`hard_hard/session.rs` 照搬 initiator/responder/agreement/confirmation
+      （Offer→Answer、Ready→ReadyAck、Sync→SyncAck，含 stage/role 栅栏 + start 绑定）；
+      `sym_to_sym` 起手跑完整握手；服务端跑移植的 responder 状态机
+- [ ] B7 真机验收：HardSym↔HardSym 成功率 —— 需真机（见 F）
 
 ### C. Phase 0 依赖 & 预测器完整度
 - [x] C1 不 vendor：以**手写等价物**实现 `port_model.rs`（保持零新依赖、可测）
@@ -61,10 +62,17 @@
       `predict_ports`（步长+端口域+绕回）
 - [x] C4 常量对齐：`MAX_PREDICTED_PORTS=24`、`MAX_MONOTONIC_WINDOW_PORTS=96`、
       `MAX_MONOTONIC_WINDOW_JUMP=512`
+- [x] C5 `predict_ports_for_elapsed`（CGNAT 消费窗口）+ `predict_ports_with_learning`
+      （跨批步长）+ `extra_window_ports`/`reverse_window_size`
+- [x] C6 `infer_allocation_model` + `AllocationModel(Kind)`（准入视图：Stable/FixedStep/
+      SmallWindow/HighEntropy/Unknown + 统计量）；`allocation_from_admission`
+- [x] C7 OpenP2P 量级/偏移：`openp2p.rs`（`SYMMETRIC_HANDSHAKE_NUM=800`、
+      `PERM_PORT_SPACE=65532`、`+2` 偏移），server 洗牌池按其偏移
 
 ### D. Phase 2 收尾
-- [x] D1 评估：peer 侧扫描由**对端广告的 base + window** 驱动，本地侧已用 `ModeledPortPredictor`
-      预测（模型优先 + 学习回退）；不再改动线上扫描形态
+- [x] D1 `sym_to_cone` 客户端用 P2WLAN 端口模型训练对端 base 序列，发送排名预测列表；
+      server 优先扫描该 `predicted_ports`（缺省回退 base±window）
+- [x] D2 `peer_rpc.proto` `SendPunchPacketEasySymRequest` 新增可选 `predicted_ports`（向后兼容）
 
 ### E. 小项 / 清理
 - [x] E1 删 `server.rs` 死常量 `MAX_K1_FOR_RANDOM_HARD_SYM`
