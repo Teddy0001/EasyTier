@@ -224,3 +224,40 @@ PC→手机公网UDP: TimeoutError
 `DataPlaneTcpRoute::Kcp`（无 `Quic` 分支）；按代码推理 QUIC-only 应回落到
 smoltcp（基线）。但 **QUIC-only 实测稳定 9MB/s**（多轮复现、配置回读无误）——
 **数字可信，QUIC 生效的确切代码路径未定位**，标注待查。
+
+### 补充：2×2 开关矩阵（发起端=手机）
+
+| # | PC 开 | 手机开 | 速度 | 结论 |
+|---|---|---|---|---|
+| 基线 | off | off | 0.5 | — |
+| 组1 | **off** | **on** | 3.5（KCP）/ 4.6–9.6（QUIC） | ✅ **单开手机有效** |
+| 组2 | on | off | 0.48（KCP）/ 0.21（QUIC） | ❌ = 基线 |
+| 双开 | on | on | 4–7 / 8.5–10.6 | ✅ |
+
+**结论**：只有**发起端（手机）**的开关算数；对端单开无效。
+
+### 补充：FEC 影响（低丢包线，反降速）
+
+| 配置 | 速度 |
+|---|---|
+| QUIC-only | 8.5–10.6 MB/s |
+| QUIC + `enable_udp_fec` + `enable_udp_fec_quic` | **6.5–6.8 MB/s（降）** |
+| QUIC + `latency_first` + MTU1420 | 8.8–9.3 MB/s（≈持平） |
+
+**低丢包线路上 FEC 是净负担**（冗余拖慢）；高丢包网络需另测。
+
+### 补充：对照实验（证明传输真的切换）
+
+| 场景 | 速度 | 含义 |
+|---|---|---|
+| QUIC-only 正常 | 10.6 MB/s | — |
+| QUIC-only + **PC `disable_quic_input=true`** | **0.57** | 掉回基线 → **证明确走 QUIC** |
+| KCP-only 正常 | ~5 MB/s | — |
+| KCP-only + **PC `disable_kcp_input=true`** | **0.54** | 掉回基线 → **证明确走 KCP** |
+
+对端一"拒绝输入"就掉回基线，是**传输确实生效**的铁证。
+
+### 生产配置（方案 B，已落地）
+
+两端均：`enable_quic_proxy=true` + `enable_kcp_proxy=true`（兜底）+
+`latency_first=true` + `enable_udp_fec=false`。实测 5.4 MB/s、8081→302 正常。
