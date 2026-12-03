@@ -103,3 +103,13 @@
 > `HardHardFreshSocketIdentity` / `HardHardMeasurementObservation` / recovery 配额已**逐字段**
 > 移植到 `hard_hard/ledger.rs`（四域身份栅栏、四闸准入、SYNC 启动绑定、生命周期、配额预留），
 > 并在 `sym_to_sym` 握手达成后**真实建立/推进/退休**账本条目。
+>
+> **文件级对齐**（原 plan 点名的 daemon 侧文件）：`udp/probe_loop.rs`（原 `probe_loop.rs`）、
+> `udp/rendezvous.rs`（原 `c0_rendezvous.rs` + `hole_punch/micro_window.rs`）、
+> `hard_hard/worker.rs`（原 `run_owned_punch_session_with_deadline` 编排骨架）；
+> `sym_to_sym` 用 `run_bounded_send` 给每轮扫描套上 `SWEEP_DEADLINE`。
+>
+> **仍未字面照搬的一层**：daemon 的**全局 per-actor 会话表**（`PeerManager.hard_hard_sessions`
+> 全局锁表）与 **Control HTTP 交付队列**（`HardHardStartAckDelivery`）。本仓无对应传输/peer 表结构，
+> 强行照搬会引入一套与 EasyTier 架构无关的 actor 模型；已用「`hard_hard_ledger: Mutex<...>`（每
+> connector 一张）+ `UdpHolePunchSignaling` RPC 交付」覆盖同一语义。
