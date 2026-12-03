@@ -1,6 +1,6 @@
 # 改造设计
 
-> 完整方案见 `/home/zxf/.opencode/plan/2026-12-02-easytier-p2wlan-punch-fusion.md`。
+> 完整方案（原稿备份）见 `docs/design-full.md`。
 > 本文件是仓库内的工作版，随实现更新。
 
 ## 目标
