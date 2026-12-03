@@ -23,6 +23,7 @@
 | T16 | — | **端口预测上线**：`SendPunchPacketEasySymRequest.predicted_ports`（可选）；client 训练端口模型并发送排名窗口，server 优先扫描。 |
 | T17 | — | **Hard↔Hard 握手状态机**：`hard_hard/session.rs`（initiator/responder/agreement/confirmation，Offer/Ready/Sync 三段栅栏），`sym_to_sym` 起手跑完整握手，服务端跑 responder。 |
 | T18 | — | **成对策略规划**：`traversal.rs` `plan_traversal`（证据优先的策略顺序 + 回退），connector 用它解释每个候选（默认行为不变）。 |
+| T19 | — | **Hard↔Hard 会话账本逐字段对齐**：`hard_hard/ledger.rs`（`HardHardSessionRecord`/`State`/`FreshSocketIdentity`/`MeasurementObservation`/`CoordinatedPlan`/recovery 配额 + 四闸准入 + SYNC 启动绑定 + 生命周期），`sym_to_sym` 真实建立/推进/退休账本。 |
 
 ## 工程/回归设施
 

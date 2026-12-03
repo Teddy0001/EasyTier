@@ -52,6 +52,9 @@
 - [x] B6 **握手状态机**：`hard_hard/session.rs` 照搬 initiator/responder/agreement/confirmation
       （Offer→Answer、Ready→ReadyAck、Sync→SyncAck，含 stage/role 栅栏 + start 绑定）；
       `sym_to_sym` 起手跑完整握手；服务端跑移植的 responder 状态机
+- [x] B8 **会话账本逐字段对齐**：`hard_hard/ledger.rs`（`HardHardSessionRecord`/`State`/
+      `FreshSocketIdentity`/`MeasurementObservation`/`CoordinatedPlan`/recovery 配额 + 四闸准入 +
+      SYNC 绑定 + 生命周期），`sym_to_sym` 真实建立/推进/退休账本
 - [ ] B7 真机验收：HardSym↔HardSym 成功率 —— 需真机（见 F）
 
 ### C. Phase 0 依赖 & 预测器完整度
@@ -92,10 +95,11 @@
 - [ ] F2 IPv6 直连实测
 - [ ] F3 随机硬对称 + 运营商掐 UDP 的 fallback 验证
 
-> **代码侧（A/B/C/D/E/G）已全部完成到「可编译 + 单测绿」**（`hole_punch` 175 单测、
-> `easytier-core` 1104 单测全绿）。仅剩 **A6 / B7 / F\*** 属**真机验收门**，需双端对称网络
+> **代码侧（A/B/C/D/E/G）已全部完成到「可编译 + 单测绿」**（`hole_punch` 183 单测、
+> `easytier-core` 1112 单测全绿）。仅剩 **A6 / B7 / F\*** 属**真机验收门**，需双端对称网络
 > 环境，本机不具备。
 >
-> 与原案的**剩余诚实差距**：P2WLAN 的 per-peer 会话**账本**（`HardHardSessionRecord` 的重试/
-> 配额/清理，数千行、与 PeerManager/Control 深度耦合）未照搬——本仓以无状态握手状态机 +
-> 每本地任务 backoff 覆盖同一协议语义；如需逐字段对齐账本，属后续独立大型集成。
+> **会话账本**：P2WLAN 的 `HardHardSessionRecord` / `HardHardCoordinatedPlan` /
+> `HardHardFreshSocketIdentity` / `HardHardMeasurementObservation` / recovery 配额已**逐字段**
+> 移植到 `hard_hard/ledger.rs`（四域身份栅栏、四闸准入、SYNC 启动绑定、生命周期、配额预留），
+> 并在 `sym_to_sym` 握手达成后**真实建立/推进/退休**账本条目。
