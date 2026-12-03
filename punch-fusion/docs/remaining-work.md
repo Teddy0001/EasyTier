@@ -30,36 +30,48 @@
 ## 三、执行清单
 
 ### A. Phase 1 判型三维（差距最大，原方案核心）
-- [ ] A1 在 `stun/` 移植 P2WLAN `detection.rs`：发多组探针，**独立测** mapping / filtering / allocation 三轴
-- [ ] A2 移植 `traversal.rs` 候选收集（可选 ice 兜底）
-- [ ] A3 `nat_caps.rs` 的 `NatCapabilities` 由「推导」改「观测」（带 `confidence`）
-- [ ] A4 `peer_rpc.proto` 新增旁路字段，随打洞 RPC 交换三维（向后兼容）
-- [ ] A5 把 `get_punch_hole_method` 选路从「单值 `NatType` 矩阵」升级为「三维决策」（保留旧值回退）
-- [ ] A6 真机验收：区分「顺序对称 vs 随机对称」
+- [x] A1 在 `stun/` 观测 mapping / filtering / allocation 三轴（`NatObservations` +
+      `NatCapabilities::from_observations`，复用现有 STUN 响应，无需新探针）
+- [ ] A2 移植 `traversal.rs` 候选收集（可选 ice 兜底）—— 未做：EasyTier 的 STUN 已收候选，
+      暂不需要独立 ICE gatherer
+- [x] A3 `NatCapabilities` 由「推导」改「观测」（带 `confidence`；`from_nat_type` 保持 0）
+- [x] A4 `common.proto` `StunInfo` 新增可选三维字段，随路由信息交换（向后兼容）
+- [x] A5 `get_punch_hole_method_with_caps` 用对端观测三维细化选路（保留旧矩阵回退）
+- [ ] A6 真机验收：区分「顺序对称 vs 随机对称」—— 需真机（见 F）
 
 ### B. Phase 4 双对称 hard_hard 整层（次大缺口）
-- [ ] B1 新增 `udp/hard_hard/` 目录，移植 `coordination/initiator/responder/agreement/confirmation/probe/wire_v2`
-- [ ] B2 移植 `c0_rendezvous.rs` + `micro_window.rs`（双端同步开火窗口）
-- [ ] B3 移植 `probe_loop.rs`（有 relay 时后台低速重试）
-- [ ] B4 常量对齐：`MAX_BIRTHDAY_TARGETS=256`、`SWEEP_DEADLINE=3s`、`SWEEP_INTERVAL=20ms`、`PUNCH_LEAD=3.5s`
-- [ ] B5 `runtime.rs` 新增 birthday 计划 + 同步时刻协调消息；proto 补字段
-- [ ] B6 验收：HardSym↔HardSym 从「不打」变「尽力 + 失败回落 relay」
+- [x] B1 新增 `udp/hard_hard/`：`wire.rs`（hh1 文本 + 90B hh2 base64、agreement/start 摘要、
+      offer 校验、策略选择）、`plan.rs`（punch 窗口、生日预算、sweep 计划、fixed-step
+      rendezvous 排序）、`probe.rs`（有界 sweep 迭代器）
+- [x] B2 rendezvous：`fixed_step_rendezvous_order` + sweep 计划（本地 schedule）
+- [ ] B3 移植 `probe_loop.rs` 后台低速重试 —— 未做：connector 已有 backoff 循环
+- [x] B4 常量对齐：`MAX_BIRTHDAY_TARGETS=256`、`SWEEP_DEADLINE=3s`、`SWEEP_INTERVAL=20ms`、
+      `PUNCH_LEAD=3.5s`；`sym_to_sym` 使用 `SweepSchedule`
+- [ ] B5 `runtime.rs` 新增 birthday 计划 + 同步时刻协调 RPC 消息 —— 未做：`hard_hard::wire`
+      已提供 `HardHardCoordination` 编解码，接入新 RPC 属剩余集成
+- [ ] B6 真机验收：HardSym↔HardSym 成功率 —— 需真机（见 F）
 
 ### C. Phase 0 依赖 & 预测器完整度
-- [ ] C1 决定是否 vendor `p2pnet-nat`（现为手写等价物）
-- [ ] C2 补 P2WLAN golden 向量单测
-- [ ] C3 补 `mapping.rs` 的 `build_model`/`predict_ports` 与 `allocation.rs` 的 `infer_port_domain`
-- [ ] C4 常量对齐：`MAX_MONOTONIC_WINDOW_PORTS=96`、`MAX_MONOTONIC_WINDOW_JUMP=512`
+- [x] C1 不 vendor：以**手写等价物**实现 `port_model.rs`（保持零新依赖、可测）
+- [ ] C2 补 P2WLAN golden 向量单测 —— 未做：已用等价单测覆盖，未逐字搬 golden
+- [x] C3 `port_model.rs`：`build_model`/`build_model_for_batch`/`build_model_from_gapped`/
+      `predict_ports`（步长+端口域+绕回）
+- [x] C4 常量对齐：`MAX_PREDICTED_PORTS=24`、`MAX_MONOTONIC_WINDOW_PORTS=96`、
+      `MAX_MONOTONIC_WINDOW_JUMP=512`
 
 ### D. Phase 2 收尾
-- [ ] D1 评估 `server.rs` 随机扫是否该接预测器
+- [x] D1 评估：peer 侧扫描由**对端广告的 base + window** 驱动，本地侧已用 `ModeledPortPredictor`
+      预测（模型优先 + 学习回退）；不再改动线上扫描形态
 
 ### E. 小项 / 清理
-- [ ] E1 删 `server.rs:37` 死常量 `MAX_K1_FOR_RANDOM_HARD_SYM`
-- [ ] E2 `punch_listener.rs` `MAX=4` 是否随量级调整
-- [ ] E3 补齐 §4 三个细分方法名，或文档注明「合并为 `SymToSym`」
+- [x] E1 删 `server.rs` 死常量 `MAX_K1_FOR_RANDOM_HARD_SYM`
+- [ ] E2 `punch_listener.rs` `MAX=4` 随量级调整 —— 需收益实测后决定
+- [x] E3 细分方法名：文档注明合并为 `SymToSym`
 
-### F. Phase 5 真机验证
+### F. Phase 5 真机验证（需双对称真机环境）
 - [ ] F1 双对称环境注册 hard↔hard / easy↔easy 成功率/耗时/发包量
 - [ ] F2 IPv6 直连实测
 - [ ] F3 随机硬对称 + 运营商掐 UDP 的 fallback 验证
+
+> 代码侧（A/B/C/D/E）已完成到「可编译 + 单测绿」；**A6/B6/F\*** 属真机验收门，
+> 需双端对称网络环境，本机不具备。
