@@ -140,6 +140,39 @@ impl App {
     async fn reconnect(&self) -> anyhow::Result<()> {
         let c = connect(&self.rpc_url, self.repo.clone()).await?;
         *self.client_slot.lock().unwrap() = Some(Arc::new(c));
+        // Core restarted (or came up late): replay the networks the user had
+        // enabled so the panel matches the durable intent without a manual click.
+        if let Err(e) = self.restore_desired().await {
+            eprintln!("[web-lite] restore desired networks failed: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// Re-run every network marked enabled in the durable state file.
+    ///
+    /// A blank `--no-listener` core starts with no network; unlike the desktop
+    /// GUI, this bridge has no platform reconciler, so on connect we replay the
+    /// persisted `desired_enabled` set. `load_configs` is idempotent (already
+    /// running instances are left untouched), so this is safe to call on every
+    /// (re)connect.
+    async fn restore_desired(&self) -> anyhow::Result<()> {
+        let configs = self.repo.load_or_import(&[]).context("load stored configs")?;
+        let enabled = self
+            .repo
+            .load_desired_enabled()
+            .context("load desired enabled list")?;
+        if enabled.is_empty() || configs.is_empty() {
+            return Ok(());
+        }
+        let c = self
+            .client_slot
+            .lock()
+            .unwrap()
+            .clone()
+            .context("not connected to core")?;
+        c.load_configs(headless(), configs, enabled)
+            .await
+            .context("replay desired networks")?;
         Ok(())
     }
 }
@@ -463,6 +496,12 @@ async fn main() -> std::process::ExitCode {
         repo,
         rpc_url: rpc_url.clone(),
     });
+
+    // If we connected at startup, replay persisted networks right away; otherwise
+    // `h_reconnect` does it when the core comes up later.
+    if let Err(e) = app.restore_desired().await {
+        eprintln!("[web-lite] initial restore desired networks failed: {e:#}");
+    }
 
     let api = Router::new()
         .route("/api/status", get(h_status))
