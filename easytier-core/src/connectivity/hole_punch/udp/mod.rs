@@ -4,6 +4,7 @@ mod common;
 mod connector;
 mod hard_hard;
 mod nat_caps;
+mod openp2p;
 mod port_model;
 mod predict;
 mod punch_listener;
@@ -32,10 +33,16 @@ pub use nat_caps::{
     AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities, NatObservations,
 };
 #[allow(unused_imports)]
+pub(crate) use openp2p::{
+    PERM_PORT_SPACE, RAND_PORT_OFFSET, SYMMETRIC_HANDSHAKE_NUM, apply_port_offset, offset_ports,
+};
+#[allow(unused_imports)]
 pub(crate) use port_model::{
-    MAX_MONOTONIC_WINDOW_JUMP, MAX_MONOTONIC_WINDOW_PORTS, MappingBatch, MappingObservation,
-    ModelRejection, PortModel, PortModelKind, PredictionCandidate, PredictionReason, build_model,
-    build_model_for_batch, model_is_fresh, modular_add, modular_difference, predict_ports,
+    AllocationModel, AllocationModelKind, MAX_MONOTONIC_WINDOW_JUMP, MAX_MONOTONIC_WINDOW_PORTS,
+    MappingBatch, MappingObservation, ModelRejection, PortModel, PortModelKind, PredictionCandidate,
+    PredictionReason, build_model, build_model_for_batch, infer_allocation_model, model_is_fresh,
+    modular_add, modular_difference, predict_ports, predict_ports_for_elapsed,
+    predict_ports_with_learning,
 };
 pub use tuning::{PunchIntensity, PunchTuning, global_intensity, global_tuning, set_global_intensity};
 pub(crate) use connector::{UdpHolePunchConnector, UdpSymPunchLock};

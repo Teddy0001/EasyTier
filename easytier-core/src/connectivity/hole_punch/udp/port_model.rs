@@ -123,6 +123,10 @@ pub enum PredictionReason {
     SuccessorWindow { distance: u8 },
     /// Wider window used only when model confidence is low.
     LowConfidenceWindow { distance: u8 },
+    /// A bounded secondary hypothesis from cross-batch learning.
+    LearnedSuccessor { distance: u8 },
+    /// A shorter stride compatible with competing allocations in this batch.
+    ContentionHypothesis { step: i16, distance: u8 },
     /// Same port again (endpoint-independent mapping).
     StablePort,
     /// Next port of the periodic pattern.
@@ -566,11 +570,145 @@ fn is_wide_monotonic_window(deltas: &[i16]) -> bool {
 ///
 /// `last` is the final observed public port.
 pub fn predict_ports(model: &PortModel, last: u16) -> Vec<PredictionCandidate> {
-    generate_candidates(model, last)
+    predict_ports_for_elapsed(model, last, 0, 0)
 }
 
-/// Shared candidate generation for the predictor.
-fn generate_candidates(model: &PortModel, last: u16) -> Vec<PredictionCandidate> {
+/// Same as [`predict_ports`], with a window that grows with the expected gap
+/// between the end of the measurement and the peer's probes.
+///
+/// A shared CGNAT keeps consuming public ports while we wait for the signal to
+/// reach the peer (`gap_ms`). The extra ports are estimated from the
+/// consumption rate observed during the measurement: every delta beyond the
+/// model step is one unrelated mapping consumed between our own requests.
+pub fn predict_ports_for_elapsed(
+    model: &PortModel,
+    last: u16,
+    measurement_span_ms: u64,
+    gap_ms: u64,
+) -> Vec<PredictionCandidate> {
+    generate_candidates(model, last, measurement_span_ms, gap_ms, None, false)
+}
+
+/// Extra candidate ports covering the mappings a shared CGNAT will consume
+/// between the last STUN response and the peer's probes.
+fn extra_window_ports(model: &PortModel, measurement_span_ms: u64, gap_ms: u64) -> usize {
+    if measurement_span_ms == 0 || gap_ms == 0 {
+        return 0;
+    }
+    let step = match model.kind {
+        PortModelKind::FixedStep { step }
+        | PortModelKind::Linear { step }
+        | PortModelKind::NoisyLinear { step } => step,
+        PortModelKind::MonotonicWindow { .. } => return 0,
+        _ => return 0,
+    };
+    let mut excess_ports = 0u64;
+    let step_direction = i64::from(step.signum());
+    for delta in &model.deltas {
+        let beyond = (i64::from(*delta) - i64::from(step)) * step_direction;
+        if beyond > 0 {
+            excess_ports += beyond as u64;
+        }
+    }
+    if excess_ports == 0 {
+        return 0;
+    }
+    let rate = excess_ports as f64 / measurement_span_ms.max(1) as f64;
+    let extra = (rate * gap_ms as f64).ceil() as usize;
+    extra.min(MAX_PREDICTED_PORTS)
+}
+
+/// The confidence tier of the linear candidate window. `reverse_window` widens
+/// the base tier by one step (to cover backwards allocation drift) and the sum
+/// is still capped at [`MAX_PREDICTED_PORTS`].
+fn reverse_window_size(base_window: usize, reverse_window: bool) -> usize {
+    let base = if reverse_window {
+        match base_window {
+            6 => 12,
+            12 => MAX_PREDICTED_PORTS,
+            _ => base_window,
+        }
+    } else {
+        base_window
+    };
+    base.min(MAX_PREDICTED_PORTS)
+}
+
+/// Preserve the current batch as the primary hypothesis. A different,
+/// same-direction learned stride contributes at most one slot per three fresh
+/// candidates, inside the unchanged total candidate cap. With no estimate, the
+/// output is identical to the non-learning predictor.
+pub fn predict_ports_with_learning(
+    model: &PortModel,
+    last: u16,
+    measurement_span_ms: u64,
+    gap_ms: u64,
+    step_estimate: Option<i16>,
+    reverse_window: bool,
+) -> Vec<PredictionCandidate> {
+    let primary = generate_candidates(
+        model,
+        last,
+        measurement_span_ms,
+        gap_ms,
+        None,
+        reverse_window,
+    );
+    let step = match model.kind {
+        PortModelKind::FixedStep { step }
+        | PortModelKind::Linear { step }
+        | PortModelKind::NoisyLinear { step } => step,
+        _ => return primary,
+    };
+    let Some(estimate) = step_estimate.filter(|estimate| {
+        *estimate != 0 && *estimate != step && estimate.signum() == step.signum()
+    }) else {
+        return primary;
+    };
+    let alternative = generate_candidates(
+        model,
+        last,
+        measurement_span_ms,
+        gap_ms,
+        Some(estimate),
+        reverse_window,
+    );
+    let budget = primary.len();
+    let mut result = Vec::with_capacity(budget);
+    let mut seen = std::collections::HashSet::with_capacity(budget);
+    let mut alternative = alternative.into_iter();
+    for group in primary.chunks(3) {
+        for candidate in group {
+            if result.len() < budget && seen.insert(candidate.port) {
+                result.push(*candidate);
+            }
+        }
+        if result.len() < budget {
+            if let Some(mut candidate) = alternative.find(|candidate| !seen.contains(&candidate.port)) {
+                seen.insert(candidate.port);
+                candidate.reason = PredictionReason::LearnedSuccessor {
+                    distance: candidate.rank,
+                };
+                result.push(candidate);
+            }
+        }
+    }
+    for (rank, candidate) in result.iter_mut().enumerate() {
+        candidate.rank = rank as u8;
+    }
+    result
+}
+
+/// Shared candidate generation for [`predict_ports_for_elapsed`] and
+/// [`predict_ports_with_learning`].
+fn generate_candidates(
+    model: &PortModel,
+    last: u16,
+    measurement_span_ms: u64,
+    gap_ms: u64,
+    step_estimate: Option<i16>,
+    reverse_window: bool,
+) -> Vec<PredictionCandidate> {
     let mut candidates = Vec::with_capacity(MAX_PREDICTED_PORTS);
 
     match model.kind {
@@ -608,16 +746,28 @@ fn generate_candidates(model: &PortModel, last: u16) -> Vec<PredictionCandidate>
         PortModelKind::FixedStep { step }
         | PortModelKind::Linear { step }
         | PortModelKind::NoisyLinear { step } => {
+            // The learned cross-batch stride, when present and pointing the
+            // SAME way as this batch, is more current than the batch's own
+            // median and replaces it; a conflicting direction never overrides.
+            let effective_step = match step_estimate {
+                Some(estimate) if estimate != 0 && estimate.signum() == step.signum() => estimate,
+                _ => step,
+            };
             let base_window = match model.confidence {
                 90..=100 => 6,
                 75..=89 => 12,
                 60..=74 => MAX_PREDICTED_PORTS,
                 _ => 0,
             };
-            let window_size = base_window.min(MAX_PREDICTED_PORTS);
+            let base_window = reverse_window_size(base_window, reverse_window);
+            let extra_window = extra_window_ports(model, measurement_span_ms, gap_ms);
+            let window_size = base_window
+                .saturating_add(extra_window)
+                .min(MAX_PREDICTED_PORTS);
             let low_confidence = model.confidence < 75;
             for distance in 0..window_size {
-                let port = modular_add_wide(last, i64::from(step) * (distance + 1) as i64);
+                let port =
+                    modular_add_wide(last, i64::from(effective_step) * (distance + 1) as i64);
                 candidates.push(PredictionCandidate {
                     port,
                     rank: distance as u8,
@@ -686,6 +836,280 @@ fn generate_candidates(model: &PortModel, last: u16) -> Vec<PredictionCandidate>
 /// Whether the model's samples are still within their trusted age.
 pub fn model_is_fresh(model: &PortModel, max_age: std::time::Duration, now_ms: u64) -> bool {
     now_ms >= model.sampled_at_ms && (now_ms - model.sampled_at_ms) <= max_age.as_millis() as u64
+}
+
+/// Coarse allocation behavior inferred from several independent observations.
+///
+/// This is intentionally separate from [`PortModelKind`]. `PortModelKind` is
+/// the predictor used when a sequence is already good enough to walk; this is
+/// the admission/evidence view used to decide whether a hard NAT is
+/// predictable, bounded-scatter, or high entropy. Two different ports are not
+/// enough to call an allocator random.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AllocationModelKind {
+    Stable,
+    FixedStep { step: i16 },
+    SmallWindow { direction: i8, width: u16 },
+    HighEntropy,
+    Unknown,
+}
+
+impl AllocationModelKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::FixedStep { .. } => "fixed_step",
+            Self::SmallWindow { .. } => "small_window",
+            Self::HighEntropy => "high_entropy",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn is_predictable(self) -> bool {
+        matches!(self, Self::Stable | Self::FixedStep { .. })
+    }
+}
+
+/// Descriptive statistics behind an [`AllocationModelKind`] decision.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AllocationModel {
+    pub kind: AllocationModelKind,
+    /// 0-100 confidence in the classification.
+    pub confidence: u8,
+    pub median_delta: Option<i16>,
+    pub variance: Option<f32>,
+    pub entropy: Option<f32>,
+    pub parity_stable: Option<bool>,
+    pub monotonicity: Option<f32>,
+    pub repeatability: Option<f32>,
+    pub public_ip_stable: Option<bool>,
+    pub destination_diversity: Option<f32>,
+    pub sample_count: usize,
+}
+
+/// Infer the coarse allocation behavior from independent observations.
+///
+/// This is the admission view used to decide whether a hard NAT is
+/// predictable, bounded-scatter, or high entropy. It reuses the same
+/// [`build_model`] / [`build_model_from_gapped`] machinery so the predictor and
+/// the admission view never disagree about the shape.
+pub fn infer_allocation_model(observations: &[MappingObservation]) -> AllocationModel {
+    use std::collections::{HashMap, HashSet};
+
+    let mut samples = observations
+        .iter()
+        .filter(|observation| {
+            observation.responded_at_ms > 0 && observation.responded_at_ms >= observation.sent_at_ms
+        })
+        .collect::<Vec<_>>();
+    samples.sort_by_key(|observation| observation.sequence);
+    let sample_count = samples.len();
+    let public_ip_stable = samples.first().map(|first| {
+        samples
+            .iter()
+            .all(|sample| sample.observed_ip == first.observed_ip)
+    });
+    let destination_diversity = (sample_count > 0).then(|| {
+        samples
+            .iter()
+            .map(|sample| sample.observed_port)
+            .collect::<HashSet<_>>()
+            .len() as f32
+            / sample_count as f32
+    });
+    let unknown = |kind| AllocationModel {
+        kind,
+        confidence: 0,
+        median_delta: None,
+        variance: None,
+        entropy: None,
+        parity_stable: None,
+        monotonicity: None,
+        repeatability: None,
+        public_ip_stable,
+        destination_diversity,
+        sample_count,
+    };
+    if sample_count < 3
+        || samples
+            .windows(2)
+            .any(|window| window[1].sequence <= window[0].sequence)
+        || samples
+            .windows(2)
+            .any(|window| window[1].sent_at_ms < window[0].sent_at_ms)
+        || public_ip_stable != Some(true)
+    {
+        return unknown(AllocationModelKind::Unknown);
+    }
+
+    if samples
+        .windows(2)
+        .any(|pair| pair[1].sequence - pair[0].sequence > 1)
+    {
+        let batch = MappingBatch {
+            observations: samples.iter().map(|sample| (*sample).clone()).collect(),
+            started_at_ms: samples[0].sent_at_ms,
+        };
+        let model = build_model_from_gapped(&batch, batch.public_ip(), batch.ordered_ports());
+        let kind = match model.kind {
+            PortModelKind::Stable => AllocationModelKind::Stable,
+            PortModelKind::FixedStep { step } => AllocationModelKind::FixedStep { step },
+            _ => AllocationModelKind::Unknown,
+        };
+        return AllocationModel {
+            confidence: model.confidence.min(60),
+            ..unknown(kind)
+        };
+    }
+
+    let ports = samples
+        .iter()
+        .map(|sample| sample.observed_port)
+        .collect::<Vec<_>>();
+    let deltas = ports
+        .windows(2)
+        .map(|window| modular_difference(window[0], window[1]))
+        .collect::<Vec<_>>();
+    let non_zero = deltas.iter().filter(|delta| **delta != 0).count();
+    let positive = deltas.iter().filter(|delta| **delta > 0).count();
+    let negative = deltas.iter().filter(|delta| **delta < 0).count();
+    let monotonicity = (positive.max(negative) as f32) / deltas.len() as f32;
+    let median_delta = (!deltas.is_empty()).then(|| median(&deltas));
+    let mean =
+        deltas.iter().map(|delta| f32::from(*delta)).sum::<f32>() / deltas.len().max(1) as f32;
+    let variance = (!deltas.is_empty()).then(|| {
+        deltas
+            .iter()
+            .map(|delta| {
+                let distance = f32::from(*delta) - mean;
+                distance * distance
+            })
+            .sum::<f32>()
+            / deltas.len() as f32
+    });
+    let mut delta_frequencies = HashMap::<i16, usize>::new();
+    for delta in &deltas {
+        *delta_frequencies.entry(*delta).or_default() += 1;
+    }
+    let entropy = if delta_frequencies.len() <= 1 {
+        Some(0.0)
+    } else {
+        let denominator = (delta_frequencies.len() as f32).ln();
+        Some(
+            delta_frequencies
+                .values()
+                .map(|count| {
+                    let probability = *count as f32 / deltas.len() as f32;
+                    -probability * probability.ln()
+                })
+                .sum::<f32>()
+                / denominator,
+        )
+    };
+    let parity_stable = (non_zero > 0).then(|| {
+        let parity = deltas[0].unsigned_abs() % 2;
+        deltas
+            .iter()
+            .filter(|delta| **delta != 0)
+            .all(|delta| delta.unsigned_abs() % 2 == parity)
+    });
+    let repeatability = Some(
+        deltas
+            .iter()
+            .filter(|delta| deltas.iter().filter(|other| *other == *delta).count() > 1)
+            .count() as f32
+            / deltas.len().max(1) as f32,
+    );
+
+    if deltas.iter().all(|delta| *delta == 0) {
+        return AllocationModel {
+            kind: AllocationModelKind::Stable,
+            confidence: 98,
+            median_delta,
+            variance,
+            entropy,
+            parity_stable,
+            monotonicity: Some(1.0),
+            repeatability,
+            public_ip_stable,
+            destination_diversity,
+            sample_count,
+        };
+    }
+
+    if deltas.iter().all(|delta| *delta == deltas[0]) && deltas[0] != 0 {
+        return AllocationModel {
+            kind: AllocationModelKind::FixedStep { step: deltas[0] },
+            confidence: 96,
+            median_delta,
+            variance,
+            entropy,
+            parity_stable,
+            monotonicity: Some(monotonicity),
+            repeatability,
+            public_ip_stable,
+            destination_diversity,
+            sample_count,
+        };
+    }
+
+    let same_direction = positive == deltas.len() || negative == deltas.len();
+    let min_delta = deltas.iter().copied().min().unwrap_or_default();
+    let max_delta = deltas.iter().copied().max().unwrap_or_default();
+    let width = (i32::from(max_delta) - i32::from(min_delta)) as u16;
+    if same_direction && width <= 8 {
+        return AllocationModel {
+            kind: AllocationModelKind::SmallWindow {
+                direction: if positive == deltas.len() { 1 } else { -1 },
+                width,
+            },
+            confidence: 78u8.saturating_sub(width.min(8) as u8 * 4),
+            median_delta,
+            variance,
+            entropy,
+            parity_stable,
+            monotonicity: Some(monotonicity),
+            repeatability,
+            public_ip_stable,
+            destination_diversity,
+            sample_count,
+        };
+    }
+
+    let distinct_ports = ports.iter().copied().collect::<HashSet<_>>().len();
+    if distinct_ports >= sample_count.saturating_sub(1)
+        && (monotonicity < 0.75
+            || variance.is_some_and(|value| value > 64.0)
+            || entropy.is_some_and(|value| value >= 0.75))
+    {
+        return AllocationModel {
+            kind: AllocationModelKind::HighEntropy,
+            confidence: 72,
+            median_delta,
+            variance,
+            entropy,
+            parity_stable,
+            monotonicity: Some(monotonicity),
+            repeatability,
+            public_ip_stable,
+            destination_diversity,
+            sample_count,
+        };
+    }
+
+    AllocationModel {
+        kind: AllocationModelKind::Unknown,
+        confidence: 20,
+        median_delta,
+        variance,
+        entropy,
+        parity_stable,
+        monotonicity: Some(monotonicity),
+        repeatability,
+        public_ip_stable,
+        destination_diversity,
+        sample_count,
+    }
 }
 
 #[cfg(test)]
@@ -928,5 +1352,72 @@ mod tests {
         };
         let model = build_model_for_batch(&batch, std::time::Duration::from_secs(5), 1100).unwrap();
         assert_eq!(model.kind, PortModelKind::FixedStep { step: 1 });
+    }
+
+    #[test]
+    fn learning_predictor_keeps_fresh_hypothesis_then_adds_estimate() {
+        let model = build_model(&[100, 102, 104, 106], Some(ip()), 0);
+        // No estimate: identical to the plain predictor.
+        let plain = predict_ports(&model, 106);
+        let learned = predict_ports_with_learning(&model, 106, 0, 0, None, false);
+        assert_eq!(plain, learned);
+
+        // A same-direction estimate contributes bounded secondary slots but the
+        // fresh top prediction stays first. (Estimate 1 differs from the batch
+        // step 2, so its odd-offset ports are not already in the window.)
+        let learned = predict_ports_with_learning(&model, 106, 0, 0, Some(1), false);
+        assert_eq!(learned[0].port, plain[0].port);
+        assert!(learned.iter().any(|c| matches!(
+            c.reason,
+            PredictionReason::LearnedSuccessor { .. }
+        )));
+    }
+
+    #[test]
+    fn elapsed_window_grows_with_cgnat_consumption() {
+        // +1/+3/+1 (step +1, some overshoot) with a 1000ms measurement span and
+        // a 1000ms gap should add extra successor ports.
+        let model = build_model(&[100, 101, 104, 105, 106], Some(ip()), 0);
+        let base = predict_ports_for_elapsed(&model, 106, 0, 0);
+        let elapsed = predict_ports_for_elapsed(&model, 106, 1000, 1000);
+        assert!(elapsed.len() >= base.len());
+        // A zero gap never adds ports.
+        assert_eq!(predict_ports_for_elapsed(&model, 106, 1000, 0), base);
+    }
+
+    #[test]
+    fn admission_stable_ports_are_not_called_random() {
+        let observations: Vec<MappingObservation> = [30000u16, 30000, 30000]
+            .into_iter()
+            .enumerate()
+            .map(|(i, port)| observation_at(i as u16, port, 1050))
+            .collect();
+        let model = infer_allocation_model(&observations);
+        assert_eq!(model.kind, AllocationModelKind::Stable);
+        assert!(model.kind.is_predictable());
+        assert_eq!(model.confidence, 98);
+    }
+
+    #[test]
+    fn admission_fixed_step_and_high_entropy() {
+        let fixed: Vec<MappingObservation> = [100u16, 102, 104, 106]
+            .into_iter()
+            .enumerate()
+            .map(|(i, port)| observation_at(i as u16, port, 1050))
+            .collect();
+        assert_eq!(
+            infer_allocation_model(&fixed).kind,
+            AllocationModelKind::FixedStep { step: 2 }
+        );
+
+        let random: Vec<MappingObservation> = [100u16, 900, 200, 5000, 70]
+            .into_iter()
+            .enumerate()
+            .map(|(i, port)| observation_at(i as u16, port, 1050))
+            .collect();
+        assert_eq!(
+            infer_allocation_model(&random).kind,
+            AllocationModelKind::HighEntropy
+        );
     }
 }

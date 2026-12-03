@@ -96,8 +96,11 @@ where
         let both_easy_sym_common =
             Arc::new(UdpHolePunchServerCommon::new(runtime, stun.clone(), transport_sink));
         let both_easy_sym_server = UdpBothEasySymPunchServer::new(both_easy_sym_common);
-        let mut shuffled_port_vec: Vec<u16> = (1..=65535).collect();
+        let mut shuffled_port_vec: Vec<u16> = (1..=super::openp2p::PERM_PORT_SPACE).collect();
         shuffled_port_vec.shuffle(&mut rand::thread_rng());
+        // OpenP2P probes `randPorts[i] + 2`; translate the whole permutation so
+        // each candidate also covers the immediate successor allocations.
+        let shuffled_port_vec = super::openp2p::offset_ports(&shuffled_port_vec);
 
         Self {
             sym_punch_lock,

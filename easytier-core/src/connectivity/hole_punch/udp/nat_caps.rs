@@ -396,6 +396,35 @@ fn allocation_from_model(kind: &super::port_model::PortModelKind) -> AllocationB
     }
 }
 
+/// Map an [`super::port_model::AllocationModelKind`] (the admission view) to the
+/// RFC 4787 allocation axis. Unlike the raw model kind, this uses the
+/// confidence and distribution statistics, so a stable/small-window allocator
+/// is not mistaken for a random one.
+pub fn allocation_from_admission(
+    model: &super::port_model::AllocationModel,
+) -> AllocationBehavior {
+    use super::port_model::AllocationModelKind as K;
+    match model.kind {
+        K::Stable => AllocationBehavior::PortPreserving,
+        K::FixedStep { step } => {
+            if step >= 0 {
+                AllocationBehavior::Sequential
+            } else {
+                AllocationBehavior::SequentialReverse
+            }
+        }
+        K::SmallWindow { direction, .. } => {
+            if direction >= 0 {
+                AllocationBehavior::Sequential
+            } else {
+                AllocationBehavior::SequentialReverse
+            }
+        }
+        K::HighEntropy => AllocationBehavior::Random,
+        K::Unknown => AllocationBehavior::Unknown,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
