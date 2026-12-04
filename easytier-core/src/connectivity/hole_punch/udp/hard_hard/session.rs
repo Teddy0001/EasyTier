@@ -189,14 +189,20 @@ impl HardHardInitiator {
             Some(agreement),
         );
         let ready_ack = self.exchange(transport, &ready).await?;
-        if ready_ack.coordination.v2.as_ref().map(|meta| meta.stage)
-            != Some(HardHardV2Stage::ReadyAck)
-        {
-            return Err(HandshakeRejection::BadStage);
+        let ready_ack_meta = ready_ack
+            .coordination
+            .v2
+            .as_ref()
+            .filter(|meta| meta.stage == HardHardV2Stage::ReadyAck)
+            .ok_or(HandshakeRejection::BadStage)?;
+        // The barrier must echo the exact agreement we bound into READY; a
+        // different digest means the peer saw a different transcript.
+        if ready_ack_meta.agreement != Some(agreement) {
+            return Err(HandshakeRejection::DigestMismatch);
         }
 
         // Choose the start and bind it into the agreement.
-        let start_at_ms = now_ms.saturating_add(HARD_HARD_PUNCH_LEAD.as_millis() as u64);
+        let start_at_ms = now_ms.saturating_add(punch_lead().as_millis() as u64);
         if punch_window(now_ms, start_at_ms) != HardHardPunchWindow::Usable {
             return Err(HandshakeRejection::PunchWindow);
         }
@@ -209,10 +215,14 @@ impl HardHardInitiator {
             Some(start_agreement),
         );
         let sync_ack = self.exchange(transport, &sync).await?;
-        if sync_ack.coordination.v2.as_ref().map(|meta| meta.stage)
-            != Some(HardHardV2Stage::SyncAck)
-        {
-            return Err(HandshakeRejection::BadStage);
+        let sync_ack_meta = sync_ack
+            .coordination
+            .v2
+            .as_ref()
+            .filter(|meta| meta.stage == HardHardV2Stage::SyncAck)
+            .ok_or(HandshakeRejection::BadStage)?;
+        if sync_ack_meta.agreement != Some(start_agreement) {
+            return Err(HandshakeRejection::DigestMismatch);
         }
 
         Ok(HardHardAgreedStart {
@@ -325,7 +335,8 @@ pub fn respond(
         HardHardV2Stage::Ready => HardHardV2Stage::ReadyAck,
         HardHardV2Stage::Sync => HardHardV2Stage::SyncAck,
         // A responder must never echo Ready/Sync side of a barrier it did not
-        // receive; any other stage is a protocol error.
+        // receive; any barrier stage or unknown stage is a protocol error.
+        other if other.is_barrier() => return None,
         _ => return None,
     };
 
