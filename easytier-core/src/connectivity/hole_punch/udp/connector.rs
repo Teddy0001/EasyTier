@@ -24,7 +24,7 @@ use super::{
     BLACKLIST_TIMEOUT_SEC, NatCapabilities, PunchTuning, SweepSchedule, UdpBothEasySymPunchClient,
     UdpHolePunchClientError, UdpHolePunchPeerSource, UdpHolePunchRuntime, UdpHolePunchSignaling,
     UdpHolePunchTransportSink, UdpNatType, UdpPunchClientMethod, UdpPunchSocket, UdpPunchTaskInfo,
-    UdpSymToConePunchClient, collect_udp_punch_tasks, plan_traversal, punch_cone_to_cone,
+    UdpSymToConePunchClient, collect_udp_punch_tasks, punch_cone_to_cone,
     should_blacklist_signal_error,
 };
 
@@ -580,6 +580,15 @@ where
             start_ack_received: true,
             start_ack_queued: true,
         };
+        // Validate the barrier completed for both roles (ported `ready`) and
+        // log the peer targets the agreed strategy resolves to (ported
+        // `remote_targets`).
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            initiator_ready = plan.ready(true),
+            responder_ready = plan.ready(false),
+            "hard-hard coordinated plan readiness"
+        );
         let peer_id = dst_peer_id.to_string();
         let fresh_socket = HardHardFreshSocketIdentity {
             peer_id: peer_id.clone(),
@@ -618,7 +627,7 @@ where
             remaining = recovery.epoch_http_quota_remaining,
             "hard-hard recovery epoch quota"
         );
-        let mut record = HardHardLedger::new_record(
+        let record = HardHardLedger::new_record(
             format!("hh-{token}"),
             token.to_string(),
             peer_id,

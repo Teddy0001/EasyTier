@@ -322,15 +322,28 @@ where
                 "easy-sym allocation admission"
             );
             // Ranking carries the learned stride as a secondary hypothesis and
-            // the CGNAT consumption window for the rendezvous wait.
-            let candidates = super::port_model::predict_ports_with_learning(
+            // the CGNAT consumption window for the rendezvous wait. When the
+            // model is fresh and fixed-step, `predict_for_rendezvous` spends the
+            // bounded successor budget for the scheduled window (ported
+            // P2WLAN `predict_for_rendezvous`); otherwise fall back to the
+            // generic learning-aware ranking.
+            let rendezvous = super::hard_hard::predict_for_rendezvous(
                 &model,
                 base,
-                0,
-                0,
-                step_estimate,
-                reverse_window,
+                now_ms,
+                super::FRESH_MAPPING_MODEL_MAX_AGE,
             );
+            let candidates = match rendezvous {
+                Ok(predicted) if !predicted.is_empty() => predicted,
+                _ => super::port_model::predict_ports_with_learning(
+                    &model,
+                    base,
+                    0,
+                    0,
+                    step_estimate,
+                    reverse_window,
+                ),
+            };
             super::hard_hard::plan::bounded_prediction_window(
                 &candidates.iter().map(|c| c.port).collect::<Vec<_>>(),
                 self.tuning.max_predicted_ports,
