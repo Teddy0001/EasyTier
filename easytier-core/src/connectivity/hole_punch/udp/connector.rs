@@ -798,6 +798,21 @@ where
             ),
             "hard-hard sweep schedule"
         );
+        // Peer-reflexive micro-window: keep the just-observed mapping warm with
+        // a couple of bounded packets before committing to the full sweep
+        // (ported P2WLAN `micro_window`). Targets are capped at
+        // `MICRO_WINDOW_MAX_TARGETS`.
+        if let Ok(mapped) = self.stun.get_udp_port_mapping(0).await {
+            let warm = super::rendezvous::micro_window_targets([mapped]);
+            let window = super::rendezvous::MicroWindow::micro();
+            tracing::debug!(
+                dst_peer_id = ?task_info.dst_peer_id,
+                targets = warm.len(),
+                max_targets = super::rendezvous::MICRO_WINDOW_MAX_TARGETS,
+                open = window.is_open(0),
+                "hard-hard micro-window targets"
+            );
+        }
         let _ = (plan_punch_at_ms, c0_window);
 
         loop {
@@ -858,12 +873,24 @@ where
         // release the punch permit (its Drop releases the dedup owner ref).
         {
             let now_ms = monotonic_now_ms();
+            // A cancelled permit (network generation / peer lifecycle change)
+            // retires the session immediately rather than letting it linger.
+            if permit.is_cancelled() {
+                tracing::debug!(
+                    dst_peer_id = ?task_info.dst_peer_id,
+                    reason = super::dedup::PunchCancellationReason::PeerLifecycle.label(),
+                    "hard-hard permit cancelled; retiring session"
+                );
+            }
             let mut ledger = self.hard_hard_ledger.lock().await;
-            ledger.retire(
-                &task_info.dst_peer_id.to_string(),
-                &self_peer_token(task_info.dst_peer_id),
-            );
+            let token = self_peer_token(task_info.dst_peer_id);
+            ledger.retire(&task_info.dst_peer_id.to_string(), &token);
+            // Keep the exact dedup record owned through cleanup so a concurrent
+            // higher-priority claim cannot race the tombstone (P2WLAN
+            // `clone_for_cleanup`).
+            let cleanup_permit = permit.clone_for_cleanup();
             ledger.cleanup(now_ms);
+            drop(cleanup_permit);
         }
         drop(permit);
 
