@@ -120,7 +120,10 @@ mod tests {
     fn probe_loop_exposes_interval() {
         let loop_ = ProbeLoop::new(Duration::from_millis(1500), 1);
         assert_eq!(loop_.retry_after(), Duration::from_millis(1500));
-        assert_eq!(ProbeLoop::background().retry_after(), DEFAULT_PROBE_INTERVAL);
+        assert_eq!(
+            ProbeLoop::background().retry_after(),
+            DEFAULT_PROBE_INTERVAL
+        );
     }
 
     #[tokio::test]

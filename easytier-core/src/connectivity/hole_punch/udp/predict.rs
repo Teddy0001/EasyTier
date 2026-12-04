@@ -161,19 +161,16 @@ impl StepLearner {
     }
 
     fn mode(values: &[i16]) -> Option<(i16, f64)> {
-        let (mode, count) =
-            values
-                .iter()
-                .fold(None, |best: Option<(i16, usize)>, &value| {
-                    let count = values.iter().filter(|other| **other == value).count();
-                    match best {
-                        None => Some((value, count)),
-                        Some((_, candidate_count)) if count > candidate_count => {
-                            Some((value, count))
-                        }
-                        _ => best,
-                    }
-                })?;
+        let (mode, count) = values
+            .iter()
+            .fold(None, |best: Option<(i16, usize)>, &value| {
+                let count = values.iter().filter(|other| **other == value).count();
+                match best {
+                    None => Some((value, count)),
+                    Some((_, candidate_count)) if count > candidate_count => Some((value, count)),
+                    _ => best,
+                }
+            })?;
         Some((mode, count as f64 / values.len() as f64))
     }
 
@@ -334,7 +331,9 @@ impl LearnedPortPredictor {
     pub fn candidates(&self, base: u16, is_incremental: bool, window: u16) -> Vec<u16> {
         let mut out = Vec::with_capacity(MAX_PREDICTED_PORTS);
         push_unique(&mut out, base);
-        let window = self.direction.suggest_window(window.min(u8::MAX as u16) as u8) as u16;
+        let window = self
+            .direction
+            .suggest_window(window.min(u8::MAX as u16) as u8) as u16;
         let step_mag: i64 = self
             .learner
             .estimate()
@@ -423,12 +422,7 @@ impl ModeledPortPredictor {
     /// `base` is always first so a correct base wins immediately. When the model
     /// over the observed base sequence is predictable, its ranked distribution
     /// drives the order; otherwise the learned predictor's window is used.
-    pub fn candidates(
-        &self,
-        base: u16,
-        is_incremental: bool,
-        window: u16,
-    ) -> Vec<u16> {
+    pub fn candidates(&self, base: u16, is_incremental: bool, window: u16) -> Vec<u16> {
         let mut out = Vec::with_capacity(MAX_PREDICTED_PORTS + 1);
         push_unique(&mut out, base);
 

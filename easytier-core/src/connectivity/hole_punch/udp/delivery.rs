@@ -10,8 +10,8 @@
 //! performs one send, and the queue owns the retry budget, the deadline and the
 //! prepaid-credit accounting.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::hard_hard::worker::SessionCancellation;
@@ -108,7 +108,10 @@ where
         if cancellation.is_cancelled() {
             return DeliveryOutcome::Cancelled;
         }
-        if now_ms() >= command.deadline_ms.saturating_add(RELAY_ASSISTED_PUNCH_LEAD.as_millis() as u64)
+        if now_ms()
+            >= command
+                .deadline_ms
+                .saturating_add(RELAY_ASSISTED_PUNCH_LEAD.as_millis() as u64)
         {
             return DeliveryOutcome::Cancelled;
         }

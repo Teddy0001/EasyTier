@@ -156,12 +156,7 @@ mod tests {
 
     #[test]
     fn micro_window_targets_dedup_and_cap() {
-        let targets = micro_window_targets(vec![
-            addr(1),
-            addr(2),
-            addr(1),
-            addr(3),
-        ]);
+        let targets = micro_window_targets(vec![addr(1), addr(2), addr(1), addr(3)]);
         assert_eq!(targets, vec![addr(1), addr(2)]);
         assert!(micro_window_targets(Vec::new()).is_empty());
     }

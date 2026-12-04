@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use super::plan::{sweep_packet_count, HARD_HARD_SWEEP_DEADLINE, HARD_HARD_SWEEP_INTERVAL};
+use super::plan::{HARD_HARD_SWEEP_DEADLINE, HARD_HARD_SWEEP_INTERVAL, sweep_packet_count};
 
 /// One packet to send during the sweep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,10 +79,7 @@ impl Iterator for SweepIterator<'_> {
         // first each round; the pool is already shuffled for spread.
         let port = self.next_port()?;
         self.remaining -= 1;
-        Some(SweepPacket {
-            target_index,
-            port,
-        })
+        Some(SweepPacket { target_index, port })
     }
 }
 

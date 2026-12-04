@@ -400,9 +400,7 @@ fn allocation_from_model(kind: &super::port_model::PortModelKind) -> AllocationB
 /// RFC 4787 allocation axis. Unlike the raw model kind, this uses the
 /// confidence and distribution statistics, so a stable/small-window allocator
 /// is not mistaken for a random one.
-pub fn allocation_from_admission(
-    model: &super::port_model::AllocationModel,
-) -> AllocationBehavior {
+pub fn allocation_from_admission(model: &super::port_model::AllocationModel) -> AllocationBehavior {
     use super::port_model::AllocationModelKind as K;
     match model.kind {
         K::Stable => AllocationBehavior::PortPreserving,
@@ -540,7 +538,10 @@ mod tests {
 
     #[test]
     fn derived_label_has_zero_confidence() {
-        assert_eq!(NatCapabilities::from_nat_type(NatType::Symmetric).confidence, 0);
+        assert_eq!(
+            NatCapabilities::from_nat_type(NatType::Symmetric).confidence,
+            0
+        );
         assert!(
             NatCapabilities::from_nat_type(NatType::Symmetric)
                 .preferred_observed()

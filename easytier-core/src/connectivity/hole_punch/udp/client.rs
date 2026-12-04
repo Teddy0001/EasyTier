@@ -21,9 +21,9 @@ use crate::{
 };
 
 use super::{
-    SelectPunchListener, SendPunchPacketBothEasySym, SendPunchPacketCone, SendPunchPacketEasySym,
-    SendPunchPacketHardSym, UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchSignaling,
-    UdpNatType, UdpPunchSocket, UdpSocketArray, ModeledPortPredictor, PunchTuning,
+    ModeledPortPredictor, PunchTuning, SelectPunchListener, SendPunchPacketBothEasySym,
+    SendPunchPacketCone, SendPunchPacketEasySym, SendPunchPacketHardSym, UdpHolePunchRuntime,
+    UdpHolePunchSignalError, UdpHolePunchSignaling, UdpNatType, UdpPunchSocket, UdpSocketArray,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,8 +49,6 @@ pub fn apply_peer_easy_sym_port_offset(base_port: u16, peer_is_incremental: bool
         base_port.saturating_sub(DST_PORT_OFFSET).max(1)
     }
 }
-
-
 
 #[tracing::instrument(skip(runtime, signaling), fields(dst_peer_id), err)]
 pub async fn punch_cone_to_cone<R, S>(
@@ -242,8 +240,12 @@ where
         if history.len() > 32 {
             history.pop_front();
         }
-        self.base_port_cursor
-            .store(self.base_port_cursor.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+        self.base_port_cursor.store(
+            self.base_port_cursor
+                .load(Ordering::Relaxed)
+                .wrapping_add(1),
+            Ordering::Relaxed,
+        );
         let sequence: Vec<u16> = history.iter().copied().collect();
         let model = super::port_model::build_model(&sequence, None, 0);
         if model.kind.is_predictable() {
@@ -450,9 +452,8 @@ where
             // Build the outbound candidate list from the port model (learns the
             // peer's stride/direction/consumption) when trained, else fall back
             // to the fixed window the server would otherwise scan.
-            let predicted_ports = self.predicted_ports_for_easy_sym(
-                base_port_for_easy_sym.expect("checked above"),
-            );
+            let predicted_ports =
+                self.predicted_ports_for_easy_sym(base_port_for_easy_sym.expect("checked above"));
             let signaling = self.signaling.clone();
             let punch_task = AbortOnDropHandle::new(tokio::spawn(
                 Self::remote_send_hole_punch_packet_predictable(
@@ -708,7 +709,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        connectivity::hole_punch::udp::common::{easy_sym_scan_ports, EASY_SYM_SCAN_WINDOW},
+        connectivity::hole_punch::udp::common::{EASY_SYM_SCAN_WINDOW, easy_sym_scan_ports},
         proto::common::{NatType, StunInfo},
         socket::udp::VirtualUdpSocket,
     };
@@ -936,8 +937,7 @@ mod tests {
             &self,
             _dst_peer_id: PeerId,
             _request: super::super::ExchangeHardHardPlan,
-        ) -> Result<super::super::ExchangeHardHardPlanResponse, UdpHolePunchSignalError>
-        {
+        ) -> Result<super::super::ExchangeHardHardPlanResponse, UdpHolePunchSignalError> {
             unimplemented!("not used by cone client tests")
         }
     }
@@ -1193,7 +1193,10 @@ mod tests {
         );
         assert_eq!(req.public_ips, vec![Ipv4Addr::new(127, 0, 0, 1)]);
         assert_eq!(req.base_port_num, 10000);
-        assert_eq!(req.max_port_num, PunchTuning::default().easy_sym_scan_window as u32);
+        assert_eq!(
+            req.max_port_num,
+            PunchTuning::default().easy_sym_scan_window as u32
+        );
         assert!(req.is_incremental);
 
         let hard_requests = signaling.hard_requests.lock().await;
@@ -1276,7 +1279,11 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         assert!(ports.iter().all(|p| seen.insert(*p)));
         // Window stays within the configured radius.
-        assert!(ports.iter().all(|p| (*p as i32 - base as i32).abs() <= EASY_SYM_SCAN_WINDOW as i32));
+        assert!(
+            ports
+                .iter()
+                .all(|p| (*p as i32 - base as i32).abs() <= EASY_SYM_SCAN_WINDOW as i32)
+        );
     }
 
     #[test]

@@ -16,9 +16,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use super::plan::{
-    punch_window, HardHardPunchWindow, HARD_HARD_MAX_PREDICTION_TARGETS,
-};
+use super::plan::{HARD_HARD_MAX_PREDICTION_TARGETS, HardHardPunchWindow, punch_window};
 use super::wire::{
     HardHardAgreedPlan, HardHardOfferParameters, HardHardProbeStrategy, HardHardRole,
 };
@@ -123,9 +121,11 @@ impl HardHardCoordinatedPlan {
             return None;
         }
         Some(match self.agreement?.strategy {
-            HardHardProbeStrategy::FixedAnchor => vec![*candidates
-                .iter()
-                .find(|endpoint| endpoint.port() == remote.anchor_port)?],
+            HardHardProbeStrategy::FixedAnchor => vec![
+                *candidates
+                    .iter()
+                    .find(|endpoint| endpoint.port() == remote.anchor_port)?,
+            ],
             HardHardProbeStrategy::Predictable => {
                 candidates[..usize::from(remote.prediction_count)].to_vec()
             }
@@ -169,9 +169,7 @@ pub struct HardHardSessionRecord {
 
 impl HardHardSessionRecord {
     /// The identity-domain tuple used to fence late responses.
-    pub fn domains(
-        &self,
-    ) -> (u64, u64, u64, u64) {
+    pub fn domains(&self) -> (u64, u64, u64, u64) {
         (
             self.local_network_generation,
             self.remote_candidate_epoch,
@@ -347,7 +345,7 @@ impl HardHardLedger {
         match punch_window(now_ms, punch_at_ms) {
             HardHardPunchWindow::TooSoon => return Err(ClaimFailure::PunchWindowTooSoon),
             HardHardPunchWindow::BeyondFreshLifetime => {
-                return Err(ClaimFailure::PunchWindowBeyondLifetime)
+                return Err(ClaimFailure::PunchWindowBeyondLifetime);
             }
             HardHardPunchWindow::Usable => {}
         }
@@ -384,9 +382,7 @@ impl HardHardLedger {
         else {
             return false;
         };
-        if record.state != HardHardSessionState::AwaitingPeer
-            || record.is_expired(now_ms)
-        {
+        if record.state != HardHardSessionState::AwaitingPeer || record.is_expired(now_ms) {
             return false;
         }
         let Some(plan) = record.coordinated_plan.as_mut() else {
@@ -411,9 +407,10 @@ impl HardHardLedger {
         if let Some(prior) = plan.start_server_time_ms {
             return prior == start_server_time_ms;
         }
-        let advance =
-            Duration::from_millis(plan.canonical_server_deadline - start_server_time_ms);
-        let Some(scheduled_start) = plan.scheduled_start_ms.checked_sub(advance.as_millis() as u64)
+        let advance = Duration::from_millis(plan.canonical_server_deadline - start_server_time_ms);
+        let Some(scheduled_start) = plan
+            .scheduled_start_ms
+            .checked_sub(advance.as_millis() as u64)
         else {
             return false;
         };
@@ -479,9 +476,10 @@ impl HardHardLedger {
         punch_at_ms: u64,
         expires_at_ms: u64,
     ) -> HardHardSessionRecord {
-        let birthday = plan.agreement.map(|agreement| {
-            agreement.strategy == HardHardProbeStrategy::Birthday
-        }) == Some(true);
+        let birthday = plan
+            .agreement
+            .map(|agreement| agreement.strategy == HardHardProbeStrategy::Birthday)
+            == Some(true);
         let signaled_candidate_count = prediction_window
             .len()
             .min(HARD_HARD_MAX_PREDICTION_TARGETS);
@@ -640,23 +638,31 @@ mod tests {
         let plan = plan(now);
         // Already direct.
         assert_eq!(
-            ledger.admit("peer-b", "tok", &plan, 1, 1, true, now, now + 3_500).unwrap_err(),
+            ledger
+                .admit("peer-b", "tok", &plan, 1, 1, true, now, now + 3_500)
+                .unwrap_err(),
             ClaimFailure::AlreadyDirect
         );
         // Peer session changed.
         assert_eq!(
-            ledger.admit("peer-b", "tok", &plan, 2, 1, false, now, now + 3_500).unwrap_err(),
+            ledger
+                .admit("peer-b", "tok", &plan, 2, 1, false, now, now + 3_500)
+                .unwrap_err(),
             ClaimFailure::PeerSessionChanged
         );
         // Too soon.
         assert_eq!(
-            ledger.admit("peer-b", "tok", &plan, 1, 1, false, now, now + 10).unwrap_err(),
+            ledger
+                .admit("peer-b", "tok", &plan, 1, 1, false, now, now + 10)
+                .unwrap_err(),
             ClaimFailure::PunchWindowTooSoon
         );
         // Happy path.
-        assert!(ledger
-            .admit("peer-b", "tok", &plan, 1, 1, false, now, now + 3_500)
-            .is_ok());
+        assert!(
+            ledger
+                .admit("peer-b", "tok", &plan, 1, 1, false, now, now + 3_500)
+                .is_ok()
+        );
     }
 
     #[test]

@@ -23,39 +23,36 @@ pub mod wire;
 pub mod worker;
 
 #[allow(unused_imports)]
-pub use worker::{
-    run_bounded_send, wait_until_punch_at, SessionCancellation, SessionOutcome,
-};
-#[allow(unused_imports)]
 pub use candidates::{
-    order_and_dedup, pair_priority, targets_from_ports, Candidate, CandidateKind,
+    Candidate, CandidateKind, order_and_dedup, pair_priority, targets_from_ports,
 };
 #[allow(unused_imports)]
 pub use ledger::{
-    latest_start_for_session, ClaimFailure, HardHardCoordinatedPlan, HardHardFreshSocketIdentity,
-    HardHardLedger, HardHardMeasurementObservation, HardHardSessionRecord, HardHardSessionState,
-    RecoveryEpochIdentity, RecoveryEpochState,
+    ClaimFailure, HardHardCoordinatedPlan, HardHardFreshSocketIdentity, HardHardLedger,
+    HardHardMeasurementObservation, HardHardSessionRecord, HardHardSessionState,
+    RecoveryEpochIdentity, RecoveryEpochState, latest_start_for_session,
 };
 #[allow(unused_imports)]
 pub use session::{
-    punch_lead, respond, HandshakeRejection, HandshakeToken, HandshakeTransport,
-    HardHardAgreedStart, HardHardInitiator,
+    HandshakeRejection, HandshakeToken, HandshakeTransport, HardHardAgreedStart, HardHardInitiator,
+    punch_lead, respond,
 };
+#[allow(unused_imports)]
+pub use worker::{SessionCancellation, SessionOutcome, run_bounded_send, wait_until_punch_at};
 
 #[allow(unused_imports)]
 pub use plan::{
-    birthday_budget, fixed_step_rendezvous_order, fixed_step_rendezvous_targets,
-    predict_for_rendezvous, punch_window, punch_window_is_usable, response_deadline_matches,
-    sweep_packet_count, sweep_steps, HardHardPunchWindow, SweepSchedule,
     HARD_HARD_MAX_BIRTHDAY_TARGETS, HARD_HARD_MAX_PREDICTION_TARGETS, HARD_HARD_MIN_RESPONSE_LEAD,
     HARD_HARD_PUNCH_LEAD, HARD_HARD_RESPONSE_DEADLINE_TOLERANCE, HARD_HARD_SESSION_TTL,
-    HARD_HARD_SWEEP_DEADLINE, HARD_HARD_SWEEP_INTERVAL,
+    HARD_HARD_SWEEP_DEADLINE, HARD_HARD_SWEEP_INTERVAL, HardHardPunchWindow, SweepSchedule,
+    birthday_budget, fixed_step_rendezvous_order, fixed_step_rendezvous_targets,
+    predict_for_rendezvous, punch_window, punch_window_is_usable, response_deadline_matches,
+    sweep_packet_count, sweep_steps,
 };
 #[allow(unused_imports)]
-pub use probe::{sweep_deadline, sweep_expired, sweep_interval, SweepIterator, SweepPacket};
+pub use probe::{SweepIterator, SweepPacket, sweep_deadline, sweep_expired, sweep_interval};
 #[allow(unused_imports)]
 pub use wire::{
-    plan_digest, start_agreement, HardHardAgreedPlan, HardHardCoordination,
-    HardHardOfferParameters, HardHardProbeStrategy, HardHardRole, HardHardV2Envelope,
-    HardHardV2Stage,
+    HardHardAgreedPlan, HardHardCoordination, HardHardOfferParameters, HardHardProbeStrategy,
+    HardHardRole, HardHardV2Envelope, HardHardV2Stage, plan_digest, start_agreement,
 };

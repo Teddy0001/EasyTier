@@ -27,12 +27,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use super::plan::{
-    punch_window, HardHardPunchWindow, HARD_HARD_PUNCH_LEAD,
-};
+use super::plan::{HARD_HARD_PUNCH_LEAD, HardHardPunchWindow, punch_window};
 use super::wire::{
-    plan_digest, start_agreement, HardHardAgreedPlan, HardHardCoordination, HardHardProbeStrategy,
-    HardHardRole, HardHardV2Envelope, HardHardV2Stage,
+    HardHardAgreedPlan, HardHardCoordination, HardHardProbeStrategy, HardHardRole,
+    HardHardV2Envelope, HardHardV2Stage, plan_digest, start_agreement,
 };
 
 /// Why a handshake could not complete.
@@ -161,7 +159,11 @@ impl HardHardInitiator {
         let strategy = HardHardProbeStrategy::select_with_order(
             self.offer.v2.as_ref().map(|m| m.local).unwrap_or_default(),
             answer_meta.local,
-            self.offer.v2.as_ref().map(|m| m.strategy_order).unwrap_or(0),
+            self.offer
+                .v2
+                .as_ref()
+                .map(|m| m.strategy_order)
+                .unwrap_or(0),
         );
         let registrations = (
             self.offer.local_network_generation.max(1),
@@ -180,7 +182,11 @@ impl HardHardInitiator {
         let agreement = HardHardAgreedPlan { strategy, digest };
 
         // Ready -> ReadyAck
-        let ready = self.stage_token(HardHardV2Stage::Ready, &answer.coordination, Some(agreement));
+        let ready = self.stage_token(
+            HardHardV2Stage::Ready,
+            &answer.coordination,
+            Some(agreement),
+        );
         let ready_ack = self.exchange(transport, &ready).await?;
         if ready_ack.coordination.v2.as_ref().map(|meta| meta.stage)
             != Some(HardHardV2Stage::ReadyAck)
@@ -196,8 +202,11 @@ impl HardHardInitiator {
         let start_agreement = start_agreement(agreement, start_at_ms);
 
         // Sync -> SyncAck
-        let sync =
-            self.stage_token(HardHardV2Stage::Sync, &answer.coordination, Some(start_agreement));
+        let sync = self.stage_token(
+            HardHardV2Stage::Sync,
+            &answer.coordination,
+            Some(start_agreement),
+        );
         let sync_ack = self.exchange(transport, &sync).await?;
         if sync_ack.coordination.v2.as_ref().map(|meta| meta.stage)
             != Some(HardHardV2Stage::SyncAck)
@@ -407,11 +416,7 @@ mod tests {
 
     fn offered() -> Vec<SocketAddr> {
         (0..6)
-            .map(|i| {
-                format!("203.0.113.5:{}", 40000 + i)
-                    .parse()
-                    .unwrap()
-            })
+            .map(|i| format!("203.0.113.5:{}", 40000 + i).parse().unwrap())
             .collect()
     }
 
@@ -442,7 +447,10 @@ mod tests {
         };
         let agreed = initiator().run(&transport, now).await.unwrap();
         assert_eq!(agreed.strategy, HardHardProbeStrategy::Predictable);
-        assert_eq!(agreed.start_at_ms, now + HARD_HARD_PUNCH_LEAD.as_millis() as u64);
+        assert_eq!(
+            agreed.start_at_ms,
+            now + HARD_HARD_PUNCH_LEAD.as_millis() as u64
+        );
         // The initiator sent Offer, Ready, Sync in order.
         let seen = transport.seen.lock().unwrap().clone();
         assert_eq!(
@@ -460,15 +468,17 @@ mod tests {
         // A responder must not answer a ReadyAck (its own barrier side).
         let mut coord = initiator().offer.clone();
         coord.v2.as_mut().unwrap().stage = HardHardV2Stage::ReadyAck;
-        assert!(respond(
-            &coord.encode(),
-            Default::default(),
-            0,
-            "unknown".to_string(),
-            0,
-            &offered()
-        )
-        .is_none());
+        assert!(
+            respond(
+                &coord.encode(),
+                Default::default(),
+                0,
+                "unknown".to_string(),
+                0,
+                &offered()
+            )
+            .is_none()
+        );
         // And must reject a non-token.
         assert!(respond("not-a-token", Default::default(), 0, "x".into(), 0, &[]).is_none());
     }

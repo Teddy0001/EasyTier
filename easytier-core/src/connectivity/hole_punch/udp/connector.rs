@@ -632,7 +632,10 @@ where
         {
             let now_ms = monotonic_now_ms();
             let mut ledger = self.hard_hard_ledger.lock().await;
-            ledger.retire(&task_info.dst_peer_id.to_string(), &self_peer_token(task_info.dst_peer_id));
+            ledger.retire(
+                &task_info.dst_peer_id.to_string(),
+                &self_peer_token(task_info.dst_peer_id),
+            );
             ledger.cleanup(now_ms);
         }
         drop(permit);

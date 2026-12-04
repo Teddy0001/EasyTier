@@ -367,10 +367,12 @@ impl HardHardCoordination {
         if local_prediction_confidence > 100 || remote_prediction_confidence > 100 {
             return None;
         }
-        let local_prediction_model =
-            HARD_HARD_MODEL_NAMES.get(usize::from(bytes[59]))?.to_string();
-        let remote_prediction_model =
-            HARD_HARD_MODEL_NAMES.get(usize::from(bytes[60]))?.to_string();
+        let local_prediction_model = HARD_HARD_MODEL_NAMES
+            .get(usize::from(bytes[59]))?
+            .to_string();
+        let remote_prediction_model = HARD_HARD_MODEL_NAMES
+            .get(usize::from(bytes[60]))?
+            .to_string();
         let offer = |offset: usize| -> Option<HardHardOfferParameters> {
             let socket_count = bytes[offset];
             let prediction_count = bytes[offset + 1];
@@ -385,15 +387,13 @@ impl HardHardCoordination {
         };
         let local = offer(61)?;
         let remote = offer(65)?;
-        if local.socket_count == 0 || (stage != HardHardV2Stage::Offer && remote.socket_count == 0) {
+        if local.socket_count == 0 || (stage != HardHardV2Stage::Offer && remote.socket_count == 0)
+        {
             return None;
         }
         let digest: [u8; 16] = bytes[70..86].try_into().ok()?;
         let agreement = if stage == HardHardV2Stage::Offer {
-            if bytes[69] != 0
-                || digest != [0; 16]
-                || remote != HardHardOfferParameters::default()
-            {
+            if bytes[69] != 0 || digest != [0; 16] || remote != HardHardOfferParameters::default() {
                 return None;
             }
             None
@@ -699,13 +699,31 @@ mod tests {
             digest: [0; 16],
         });
 
-        let offered: Vec<SocketAddr> = (0..8).map(|i| format!("1.2.3.4:{}", 40000 + i).parse().unwrap()).collect();
+        let offered: Vec<SocketAddr> = (0..8)
+            .map(|i| format!("1.2.3.4:{}", 40000 + i).parse().unwrap())
+            .collect();
         let answered: Vec<SocketAddr> = offered[..4].to_vec();
-        let digest = plan_digest(&offer, &answer, &offered, &answered, (5, 9), 1_700_000_000, strategy);
+        let digest = plan_digest(
+            &offer,
+            &answer,
+            &offered,
+            &answered,
+            (5, 9),
+            1_700_000_000,
+            strategy,
+        );
         assert!(digest.is_some());
 
         // Changing the registration sequence changes the digest.
-        let other = plan_digest(&offer, &answer, &offered, &answered, (5, 10), 1_700_000_000, strategy);
+        let other = plan_digest(
+            &offer,
+            &answer,
+            &offered,
+            &answered,
+            (5, 10),
+            1_700_000_000,
+            strategy,
+        );
         assert_ne!(digest, other);
     }
 }

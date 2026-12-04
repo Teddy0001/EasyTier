@@ -18,11 +18,11 @@ use crate::{
     proto::{
         common::Void,
         peer_rpc::{
-            ExchangeHardHardPlanRequest, ExchangeHardHardPlanResponse,
-            SelectPunchListenerRequest, SelectPunchListenerResponse,
-            SendPunchPacketBothEasySymRequest, SendPunchPacketBothEasySymResponse,
-            SendPunchPacketConeRequest, SendPunchPacketEasySymRequest,
-            SendPunchPacketHardSymRequest, SendPunchPacketHardSymResponse, UdpHolePunchRpc,
+            ExchangeHardHardPlanRequest, ExchangeHardHardPlanResponse, SelectPunchListenerRequest,
+            SelectPunchListenerResponse, SendPunchPacketBothEasySymRequest,
+            SendPunchPacketBothEasySymResponse, SendPunchPacketConeRequest,
+            SendPunchPacketEasySymRequest, SendPunchPacketHardSymRequest,
+            SendPunchPacketHardSymResponse, UdpHolePunchRpc,
         },
         rpc_types::{self, controller::BaseController},
     },
@@ -630,10 +630,12 @@ where
         _controller: Self::Controller,
         input: ExchangeHardHardPlanRequest,
     ) -> rpc_types::error::Result<ExchangeHardHardPlanResponse> {
-        let response =
-            UdpHolePunchInbound::exchange_hard_hard_plan(self, exchange_hard_hard_plan_request_from_rpc(input))
-                .await
-                .map_err(signal_error_to_rpc_error)?;
+        let response = UdpHolePunchInbound::exchange_hard_hard_plan(
+            self,
+            exchange_hard_hard_plan_request_from_rpc(input),
+        )
+        .await
+        .map_err(signal_error_to_rpc_error)?;
 
         Ok(exchange_hard_hard_plan_response_to_rpc(response))
     }

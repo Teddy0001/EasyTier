@@ -211,8 +211,7 @@ impl MappingBatch {
 
     /// Whether the batch is still within its trusted age.
     pub fn is_fresh(&self, max_age: std::time::Duration, now_ms: u64) -> bool {
-        now_ms >= self.started_at_ms
-            && (now_ms - self.started_at_ms) <= max_age.as_millis() as u64
+        now_ms >= self.started_at_ms && (now_ms - self.started_at_ms) <= max_age.as_millis() as u64
     }
 }
 
@@ -684,7 +683,9 @@ pub fn predict_ports_with_learning(
             }
         }
         if result.len() < budget {
-            if let Some(mut candidate) = alternative.find(|candidate| !seen.contains(&candidate.port)) {
+            if let Some(mut candidate) =
+                alternative.find(|candidate| !seen.contains(&candidate.port))
+            {
                 seen.insert(candidate.port);
                 candidate.reason = PredictionReason::LearnedSuccessor {
                     distance: candidate.rank,
@@ -1193,20 +1194,14 @@ mod tests {
     #[test]
     fn mixed_direction_is_unpredictable() {
         let model = build_model(&[100, 102, 100, 104], Some(ip()), 0);
-        assert!(matches!(
-            model.kind,
-            PortModelKind::Unpredictable { .. }
-        ));
+        assert!(matches!(model.kind, PortModelKind::Unpredictable { .. }));
     }
 
     #[test]
     fn monotonic_window_emits_bounded_window() {
         // all forward, spread > 2 so not Linear.
         let model = build_model(&[100, 114, 128, 133], Some(ip()), 0);
-        assert_eq!(
-            model.kind,
-            PortModelKind::MonotonicWindow { direction: 1 }
-        );
+        assert_eq!(model.kind, PortModelKind::MonotonicWindow { direction: 1 });
         let candidates = predict_ports(&model, 133);
         assert_eq!(candidates[0].port, 134);
         assert_eq!(candidates.len(), MAX_PREDICTED_PORTS);
@@ -1216,10 +1211,7 @@ mod tests {
     fn wide_monotonic_window_uses_wide_cap() {
         // one burst beyond MAX_PREDICTED_PORTS keeps same direction.
         let model = build_model(&[100, 114, 128, 160], Some(ip()), 0);
-        assert_eq!(
-            model.kind,
-            PortModelKind::MonotonicWindow { direction: 1 }
-        );
+        assert_eq!(model.kind, PortModelKind::MonotonicWindow { direction: 1 });
         let candidates = predict_ports(&model, 160);
         assert_eq!(candidates.len(), MAX_MONOTONIC_WINDOW_PORTS);
     }
@@ -1237,10 +1229,7 @@ mod tests {
             started_at_ms: 1000,
         };
         let model = build_model_for_batch(&batch, std::time::Duration::from_secs(5), 1100).unwrap();
-        assert!(matches!(
-            model.kind,
-            PortModelKind::MonotonicWindow { .. }
-        ));
+        assert!(matches!(model.kind, PortModelKind::MonotonicWindow { .. }));
     }
 
     #[test]
@@ -1304,10 +1293,7 @@ mod tests {
     fn golden_monotonic_cgnat_emits_direction_window() {
         // P2WLAN Mini-Air trace: +14,+14,+5 (no reusable stride, forward only).
         let model = build_model(&[30000, 30014, 30028, 30033], Some(ip()), 0);
-        assert_eq!(
-            model.kind,
-            PortModelKind::MonotonicWindow { direction: 1 }
-        );
+        assert_eq!(model.kind, PortModelKind::MonotonicWindow { direction: 1 });
         let candidates = predict_ports(&model, 30033);
         assert_eq!(candidates[0].port, 30034);
     }
@@ -1367,10 +1353,11 @@ mod tests {
         // step 2, so its odd-offset ports are not already in the window.)
         let learned = predict_ports_with_learning(&model, 106, 0, 0, Some(1), false);
         assert_eq!(learned[0].port, plain[0].port);
-        assert!(learned.iter().any(|c| matches!(
-            c.reason,
-            PredictionReason::LearnedSuccessor { .. }
-        )));
+        assert!(
+            learned
+                .iter()
+                .any(|c| matches!(c.reason, PredictionReason::LearnedSuccessor { .. }))
+        );
     }
 
     #[test]

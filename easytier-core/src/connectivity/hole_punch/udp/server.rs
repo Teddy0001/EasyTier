@@ -93,8 +93,11 @@ where
             stun.clone(),
             transport_sink.clone(),
         ));
-        let both_easy_sym_common =
-            Arc::new(UdpHolePunchServerCommon::new(runtime, stun.clone(), transport_sink));
+        let both_easy_sym_common = Arc::new(UdpHolePunchServerCommon::new(
+            runtime,
+            stun.clone(),
+            transport_sink,
+        ));
         let both_easy_sym_server = UdpBothEasySymPunchServer::new(both_easy_sym_common);
         let mut shuffled_port_vec: Vec<u16> = (1..=super::openp2p::PERM_PORT_SPACE).collect();
         shuffled_port_vec.shuffle(&mut rand::thread_rng());
@@ -280,8 +283,8 @@ where
             })
             .await;
         }
-        let mut max_k2: u32 =
-            rand::thread_rng().gen_range(self.tuning.hard_sym_scan_min..self.tuning.hard_sym_scan_max);
+        let mut max_k2: u32 = rand::thread_rng()
+            .gen_range(self.tuning.hard_sym_scan_min..self.tuning.hard_sym_scan_max);
         if round > 2 {
             max_k2 = (max_k2 * 2 / round).max(self.tuning.max_k1_for_random_hard_sym);
         }
@@ -404,8 +407,7 @@ where
         // Ready->ReadyAck, Sync->SyncAck). Unknown/malformed tokens decline
         // with an empty reply so the peer keeps the legacy sweep.
         let caps = self.stun.get_stun_info();
-        let my_caps =
-            crate::connectivity::hole_punch::udp::NatCapabilities::from_stun_info(&caps);
+        let my_caps = crate::connectivity::hole_punch::udp::NatCapabilities::from_stun_info(&caps);
         let my_model = match my_caps.allocation {
             crate::connectivity::hole_punch::udp::AllocationBehavior::Sequential => "fixed_step",
             crate::connectivity::hole_punch::udp::AllocationBehavior::SequentialReverse => "linear",
@@ -1855,7 +1857,7 @@ mod tests {
                 base_port_num: 10000,
                 max_port_num: 50,
                 is_incremental: true,
-            predicted_ports: Vec::new(),
+                predicted_ports: Vec::new(),
             })
             .await
             .unwrap();

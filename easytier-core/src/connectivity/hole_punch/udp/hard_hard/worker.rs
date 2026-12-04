@@ -8,8 +8,8 @@
 //! observed at every step. This module is the reusable orchestration: the wait,
 //! the deadline race and the three-way outcome attribution.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// External lifecycle cancellation for one worker.

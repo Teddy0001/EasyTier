@@ -34,7 +34,8 @@ use easytier_core::{
     connectivity::protocol::raw::TunnelDialer as _,
     management::{
         application_client::{
-            ApplicationClient, ConfigRepository, ManagementHost, PersistedConfigSource, StoredConfig,
+            ApplicationClient, ConfigRepository, ManagementHost, PersistedConfigSource,
+            StoredConfig,
         },
         remote_client::{
             GetNetworkMetasResponse, ListNetworkInstanceIdsJsonResp, RemoteClientError,
@@ -131,11 +132,12 @@ struct App {
 impl App {
     /// Clone the client handle; error if not connected.
     fn client(&self) -> Result<Arc<Client>, ApiError> {
-        self.client_slot
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| ApiError(format!("未连接到 core（{}）。请确认 easytier-core 在运行，或调用 reconnect。", self.rpc_url)))
+        self.client_slot.lock().unwrap().clone().ok_or_else(|| {
+            ApiError(format!(
+                "未连接到 core（{}）。请确认 easytier-core 在运行，或调用 reconnect。",
+                self.rpc_url
+            ))
+        })
     }
     async fn reconnect(&self) -> anyhow::Result<()> {
         let c = connect(&self.rpc_url, self.repo.clone()).await?;
@@ -156,7 +158,10 @@ impl App {
     /// running instances are left untouched), so this is safe to call on every
     /// (re)connect.
     async fn restore_desired(&self) -> anyhow::Result<()> {
-        let configs = self.repo.load_or_import(&[]).context("load stored configs")?;
+        let configs = self
+            .repo
+            .load_or_import(&[])
+            .context("load stored configs")?;
         let enabled = self
             .repo
             .load_desired_enabled()
@@ -214,7 +219,11 @@ where
 struct ApiError(String);
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": self.0 }))).into_response()
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": self.0 })),
+        )
+            .into_response()
     }
 }
 fn err<E: std::fmt::Display>(e: E) -> ApiError {
@@ -261,7 +270,10 @@ struct MetasBody {
 }
 
 // ---- handlers ----
-async fn h_validate(State(app): State<Arc<App>>, Json(b): Json<ConfigBody>) -> Result<Json<Value>, ApiError> {
+async fn h_validate(
+    State(app): State<Arc<App>>,
+    Json(b): Json<ConfigBody>,
+) -> Result<Json<Value>, ApiError> {
     let r = call(&app, |c| {
         let cfg = b.config.clone();
         async move { c.handle_validate_config(headless(), cfg).await }
@@ -270,7 +282,10 @@ async fn h_validate(State(app): State<Arc<App>>, Json(b): Json<ConfigBody>) -> R
     Ok(Json(serde_json::to_value(r).map_err(err)?))
 }
 
-async fn h_run(State(app): State<Arc<App>>, Json(b): Json<RunBody>) -> Result<Json<Value>, ApiError> {
+async fn h_run(
+    State(app): State<Arc<App>>,
+    Json(b): Json<RunBody>,
+) -> Result<Json<Value>, ApiError> {
     call(&app, |c| {
         let cfg = b.config.clone();
         async move { c.handle_run_network_instance(headless(), cfg, true).await }
@@ -279,7 +294,9 @@ async fn h_run(State(app): State<Arc<App>>, Json(b): Json<RunBody>) -> Result<Js
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn h_list_ids(State(app): State<Arc<App>>) -> Result<Json<ListNetworkInstanceIdsJsonResp>, ApiError> {
+async fn h_list_ids(
+    State(app): State<Arc<App>>,
+) -> Result<Json<ListNetworkInstanceIdsJsonResp>, ApiError> {
     let r = call(&app, |c| async move {
         c.handle_list_network_instance_ids(headless()).await
     })
@@ -287,16 +304,23 @@ async fn h_list_ids(State(app): State<Arc<App>>) -> Result<Json<ListNetworkInsta
     Ok(Json(r))
 }
 
-async fn h_info(State(app): State<Arc<App>>, Json(b): Json<InstBody>) -> Result<Json<Value>, ApiError> {
+async fn h_info(
+    State(app): State<Arc<App>>,
+    Json(b): Json<InstBody>,
+) -> Result<Json<Value>, ApiError> {
     let id = uuid(&b.inst_id)?;
     let r = call(&app, |c| async move {
-        c.handle_collect_network_info(headless(), Some(vec![id])).await
+        c.handle_collect_network_info(headless(), Some(vec![id]))
+            .await
     })
     .await?;
     Ok(Json(serde_json::to_value(r).map_err(err)?))
 }
 
-async fn h_get_config(State(app): State<Arc<App>>, Json(b): Json<InstBody>) -> Result<Json<NetworkConfig>, ApiError> {
+async fn h_get_config(
+    State(app): State<Arc<App>>,
+    Json(b): Json<InstBody>,
+) -> Result<Json<NetworkConfig>, ApiError> {
     let id = uuid(&b.inst_id)?;
     let r = call(&app, |c| async move {
         c.handle_get_network_config(headless(), id).await
@@ -305,7 +329,10 @@ async fn h_get_config(State(app): State<Arc<App>>, Json(b): Json<InstBody>) -> R
     Ok(Json(r))
 }
 
-async fn h_save_config(State(app): State<Arc<App>>, Json(b): Json<ConfigBody>) -> Result<Json<Value>, ApiError> {
+async fn h_save_config(
+    State(app): State<Arc<App>>,
+    Json(b): Json<ConfigBody>,
+) -> Result<Json<Value>, ApiError> {
     let cfg = b.config;
     // A brand-new config may not carry an instance_id yet; core assigns it.
     let id = cfg
@@ -323,26 +350,41 @@ async fn h_save_config(State(app): State<Arc<App>>, Json(b): Json<ConfigBody>) -
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn h_delete(State(app): State<Arc<App>>, Json(b): Json<InstBody>) -> Result<Json<Value>, ApiError> {
+async fn h_delete(
+    State(app): State<Arc<App>>,
+    Json(b): Json<InstBody>,
+) -> Result<Json<Value>, ApiError> {
     let id = uuid(&b.inst_id)?;
     call(&app, |c| async move {
-        c.handle_remove_network_instances(headless(), vec![id]).await
+        c.handle_remove_network_instances(headless(), vec![id])
+            .await
     })
     .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn h_set_state(State(app): State<Arc<App>>, Json(b): Json<StateBody>) -> Result<Json<Value>, ApiError> {
+async fn h_set_state(
+    State(app): State<Arc<App>>,
+    Json(b): Json<StateBody>,
+) -> Result<Json<Value>, ApiError> {
     let id = uuid(&b.inst_id)?;
     call(&app, |c| async move {
-        c.handle_update_network_state(headless(), id, b.disabled).await
+        c.handle_update_network_state(headless(), id, b.disabled)
+            .await
     })
     .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn h_metas(State(app): State<Arc<App>>, Json(b): Json<MetasBody>) -> Result<Json<GetNetworkMetasResponse>, ApiError> {
-    let ids: Vec<uuid::Uuid> = b.instance_ids.iter().filter_map(|s| s.parse().ok()).collect();
+async fn h_metas(
+    State(app): State<Arc<App>>,
+    Json(b): Json<MetasBody>,
+) -> Result<Json<GetNetworkMetasResponse>, ApiError> {
+    let ids: Vec<uuid::Uuid> = b
+        .instance_ids
+        .iter()
+        .filter_map(|s| s.parse().ok())
+        .collect();
     let r = call(&app, move |c| {
         let ids = ids.clone();
         async move { c.handle_get_network_metas(headless(), ids).await }
@@ -351,7 +393,10 @@ async fn h_metas(State(app): State<Arc<App>>, Json(b): Json<MetasBody>) -> Resul
     Ok(Json(r))
 }
 
-async fn h_vpn_patch(State(app): State<Arc<App>>, Json(b): Json<VpnPatchBody>) -> Result<Json<Value>, ApiError> {
+async fn h_vpn_patch(
+    State(app): State<Arc<App>>,
+    Json(b): Json<VpnPatchBody>,
+) -> Result<Json<Value>, ApiError> {
     use easytier_proto::api::manage::VpnPortalClientConfig;
     let id = uuid(&b.inst_id)?;
     let patch = match b.action.to_ascii_lowercase().as_str() {
@@ -376,14 +421,18 @@ async fn h_vpn_patch(State(app): State<Arc<App>>, Json(b): Json<VpnPatchBody>) -
     call(&app, move |c| {
         let patch = patch.clone();
         async move {
-            c.handle_patch_vpn_portal_clients(headless(), id, vec![patch]).await
+            c.handle_patch_vpn_portal_clients(headless(), id, vec![patch])
+                .await
         }
     })
     .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn h_vpn_info(State(app): State<Arc<App>>, Json(b): Json<InstBody>) -> Result<Json<Value>, ApiError> {
+async fn h_vpn_info(
+    State(app): State<Arc<App>>,
+    Json(b): Json<InstBody>,
+) -> Result<Json<Value>, ApiError> {
     // vpn portal info is an instance RPC; route through the shared rpc client.
     let id = uuid(&b.inst_id)?;
     let v = call(&app, move |c| async move {
@@ -413,13 +462,22 @@ async fn h_vpn_info(State(app): State<Arc<App>>, Json(b): Json<InstBody>) -> Res
     Ok(Json(json!({ "vpn_portal_info": v })))
 }
 
-async fn h_generate(State(_app): State<Arc<App>>, Json(b): Json<ConfigBody>) -> Result<Json<Value>, ApiError> {
+async fn h_generate(
+    State(_app): State<Arc<App>>,
+    Json(b): Json<ConfigBody>,
+) -> Result<Json<Value>, ApiError> {
     let toml = b.config.gen_config().map_err(err)?;
     Ok(Json(json!({ "toml_config": toml.dump() })))
 }
 
-async fn h_parse(State(_app): State<Arc<App>>, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
-    let toml_str = b.get("toml_config").and_then(|v| v.as_str()).unwrap_or_default();
+async fn h_parse(
+    State(_app): State<Arc<App>>,
+    Json(b): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let toml_str = b
+        .get("toml_config")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let loader = TomlConfigLoader::new_from_str(toml_str).map_err(err)?;
     let cfg = NetworkConfig::new_from_config(&loader).map_err(err)?;
     Ok(Json(json!({ "config": cfg })))
@@ -451,7 +509,9 @@ async fn h_reconnect(State(app): State<Arc<App>>) -> Result<Json<Value>, ApiErro
 async fn h_api_meta() -> Response {
     Response::builder()
         .header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
-        .body(Body::from("window.api_meta = { api_host: '' }; window.API_META = { api_host: '' };"))
+        .body(Body::from(
+            "window.api_meta = { api_host: '' }; window.API_META = { api_host: '' };",
+        ))
         .unwrap()
 }
 
@@ -462,7 +522,9 @@ async fn main() -> std::process::ExitCode {
 
     let args: Vec<String> = std::env::args().collect();
     let arg = |flag: &str| -> Option<String> {
-        args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1).cloned())
     };
     let bind = arg("--bind").unwrap_or_else(|| "127.0.0.1".into());
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(8919);
@@ -474,19 +536,20 @@ async fn main() -> std::process::ExitCode {
         .or_else(|| std::env::var("ET_WEB_LITE_STATE").ok())
         .unwrap_or_else(|| "/tmp/easytier-web-lite.json".into());
 
-    let repo: Arc<dyn ConfigRepository> =
-        match FileRepository::load(PathBuf::from(&state_path)) {
-            Ok(r) => Arc::new(r),
-            Err(e) => {
-                eprintln!("[web-lite] state file error: {e:#}");
-                return std::process::ExitCode::FAILURE;
-            }
-        };
+    let repo: Arc<dyn ConfigRepository> = match FileRepository::load(PathBuf::from(&state_path)) {
+        Ok(r) => Arc::new(r),
+        Err(e) => {
+            eprintln!("[web-lite] state file error: {e:#}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
 
     let initial = match connect(&rpc_url, repo.clone()).await {
         Ok(c) => Some(Arc::new(c)),
         Err(e) => {
-            eprintln!("[web-lite] initial connect to {rpc_url} failed: {e:#} (core can be started later; the UI reconnects)");
+            eprintln!(
+                "[web-lite] initial connect to {rpc_url} failed: {e:#} (core can be started later; the UI reconnects)"
+            );
             None
         }
     };
@@ -510,7 +573,10 @@ async fn main() -> std::process::ExitCode {
         .route("/api/reconnect", post(h_reconnect))
         .route("/api/validate_config", post(h_validate))
         .route("/api/run_network", post(h_run))
-        .route("/api/list_network_instance_ids", get(h_list_ids).post(h_list_ids))
+        .route(
+            "/api/list_network_instance_ids",
+            get(h_list_ids).post(h_list_ids),
+        )
         .route("/api/get_network_info", post(h_info))
         .route("/api/get_network_config", post(h_get_config))
         .route("/api/save_config", post(h_save_config))

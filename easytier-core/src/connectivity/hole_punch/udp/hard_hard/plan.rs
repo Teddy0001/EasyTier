@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use super::super::port_model::{
-    ModelRejection, PortModel, PortModelKind, PredictionCandidate, PredictionReason,
-    MAX_PREDICTED_PORTS,
+    MAX_PREDICTED_PORTS, ModelRejection, PortModel, PortModelKind, PredictionCandidate,
+    PredictionReason,
 };
 
 /// Shared lead before both sides start sweeping so their send windows overlap.
@@ -135,7 +135,11 @@ pub fn bounded_prediction_window(ports: &[u16], cap: usize) -> Vec<u16> {
 ///
 /// The initiator keeps its received order; alternate phases belong to fresh
 /// socket generations, never retransmissions of already allocated mappings.
-pub fn fixed_step_rendezvous_order(count: usize, responder: bool, alternate_phase: bool) -> Vec<usize> {
+pub fn fixed_step_rendezvous_order(
+    count: usize,
+    responder: bool,
+    alternate_phase: bool,
+) -> Vec<usize> {
     let mut order = (0..count).collect::<Vec<_>>();
     if responder && count >= 3 {
         let end = count - usize::from(alternate_phase);
@@ -232,10 +236,8 @@ pub fn predict_for_rendezvous(
             if candidates.len() >= MAX_PREDICTED_PORTS {
                 break;
             }
-            let port = super::super::port_model::modular_add(
-                last,
-                step.saturating_mul(distance as i16),
-            );
+            let port =
+                super::super::port_model::modular_add(last, step.saturating_mul(distance as i16));
             if port != 0 && seen.insert(port) {
                 candidates.push(PredictionCandidate {
                     port,
@@ -258,14 +260,8 @@ mod tests {
     #[test]
     fn punch_window_classifies() {
         let now = 1_000_000;
-        assert_eq!(
-            punch_window(now, now + 500),
-            HardHardPunchWindow::TooSoon
-        );
-        assert_eq!(
-            punch_window(now, now + 3_000),
-            HardHardPunchWindow::Usable
-        );
+        assert_eq!(punch_window(now, now + 500), HardHardPunchWindow::TooSoon);
+        assert_eq!(punch_window(now, now + 3_000), HardHardPunchWindow::Usable);
         assert_eq!(
             punch_window(now, now + 20_000),
             HardHardPunchWindow::BeyondFreshLifetime
@@ -313,11 +309,20 @@ mod tests {
 
     #[test]
     fn fixed_step_order_reverses_responder_tail() {
-        assert_eq!(fixed_step_rendezvous_order(5, false, false), vec![0, 1, 2, 3, 4]);
+        assert_eq!(
+            fixed_step_rendezvous_order(5, false, false),
+            vec![0, 1, 2, 3, 4]
+        );
         // responder, count 5, no alternate: reverse 1..5
-        assert_eq!(fixed_step_rendezvous_order(5, true, false), vec![0, 4, 3, 2, 1]);
+        assert_eq!(
+            fixed_step_rendezvous_order(5, true, false),
+            vec![0, 4, 3, 2, 1]
+        );
         // alternate phase leaves the last element in place
-        assert_eq!(fixed_step_rendezvous_order(5, true, true), vec![0, 3, 2, 1, 4]);
+        assert_eq!(
+            fixed_step_rendezvous_order(5, true, true),
+            vec![0, 3, 2, 1, 4]
+        );
     }
 
     #[test]

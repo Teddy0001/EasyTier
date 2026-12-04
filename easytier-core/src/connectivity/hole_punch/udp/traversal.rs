@@ -120,10 +120,7 @@ fn hard_allocation_is_predictable(caps: &NatCapabilities) -> bool {
 }
 
 fn is_easy_mapping(caps: &NatCapabilities) -> bool {
-    matches!(
-        caps.mapping,
-        MappingBehavior::EndpointIndependent
-    )
+    matches!(caps.mapping, MappingBehavior::EndpointIndependent)
 }
 
 fn udp_filtering_allows_attempt(caps: &NatCapabilities) -> bool {
@@ -384,7 +381,19 @@ mod tests {
             on_link_lan: true,
             ..context()
         };
-        let p = plan_traversal(&caps(MappingBehavior::Unknown, FilteringBehavior::Unknown, AllocationBehavior::Unknown), &caps(MappingBehavior::Unknown, FilteringBehavior::Unknown, AllocationBehavior::Unknown), &ctx);
+        let p = plan_traversal(
+            &caps(
+                MappingBehavior::Unknown,
+                FilteringBehavior::Unknown,
+                AllocationBehavior::Unknown,
+            ),
+            &caps(
+                MappingBehavior::Unknown,
+                FilteringBehavior::Unknown,
+                AllocationBehavior::Unknown,
+            ),
+            &ctx,
+        );
         assert_eq!(p.strategy, TraversalStrategy::LanFastPath);
         assert_eq!(p.capability, TraversalCapability::DirectLikely);
     }

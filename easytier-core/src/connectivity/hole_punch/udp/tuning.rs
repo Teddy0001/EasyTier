@@ -135,15 +135,14 @@ impl PunchIntensity {
 /// Set the process-wide punch intensity. Intended to be called once at startup
 /// from configuration. Invalid/unset values fall back to `Balanced`.
 pub fn set_global_intensity(intensity: PunchIntensity) {
-    GLOBAL_INTENSITY.store(
-        intensity.as_u8(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    GLOBAL_INTENSITY.store(intensity.as_u8(), std::sync::atomic::Ordering::Relaxed);
     // Widen the concurrent public-listener budget with the scan intensity so a
     // hard-symmetric trial can hold more listener sockets at once.
     let listeners = match intensity {
         PunchIntensity::Conservative => 2,
-        PunchIntensity::Balanced => super::punch_listener::DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
+        PunchIntensity::Balanced => {
+            super::punch_listener::DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS
+        }
         PunchIntensity::Aggressive => 8,
     };
     super::punch_listener::set_max_public_listeners(listeners);

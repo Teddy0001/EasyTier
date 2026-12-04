@@ -166,7 +166,7 @@ struct Cli {
         long,
         env = "ET_PUNCH_INTENSITY",
         value_enum,
-        value_name = "PUNCH_INTENSITY",
+        value_name = "PUNCH_INTENSITY"
     )]
     punch_intensity: Option<PunchIntensity>,
 }

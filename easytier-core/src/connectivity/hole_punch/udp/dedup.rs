@@ -285,9 +285,7 @@ impl PunchAttemptDeduplicator {
 
             // Candidate refresh / newer fresh prediction cannot erase a
             // same-generation rendezvous past its lead or first-send edge.
-            if !lifecycle_preempts
-                && !generation_preempts
-                && active.first_send_is_protected(now_ms)
+            if !lifecycle_preempts && !generation_preempts && active.first_send_is_protected(now_ms)
             {
                 let reason = if active.first_send_started_at_ms.is_some() {
                     PunchClaimDeferredReason::FirstSendProtected
@@ -367,8 +365,9 @@ impl PunchAttemptDeduplicator {
             now_ms,
         ) {
             RendezvousPunchClaim::Claimed(permit) => Some(permit),
-            RendezvousPunchClaim::Deferred(_)
-            | RendezvousPunchClaim::RejectedStalePeerSession => None,
+            RendezvousPunchClaim::Deferred(_) | RendezvousPunchClaim::RejectedStalePeerSession => {
+                None
+            }
         }
     }
 
@@ -423,13 +422,9 @@ impl PunchAttemptDeduplicator {
     ) {
         let deadline = tokio::time::Instant::now() + max_wait;
         loop {
-            let pending = self
-                .lock()
-                .active
-                .get(peer_id)
-                .is_some_and(|active| {
-                    active.session_id == session_id && active.cancellation.is_cancelled()
-                });
+            let pending = self.lock().active.get(peer_id).is_some_and(|active| {
+                active.session_id == session_id && active.cancellation.is_cancelled()
+            });
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if !pending || remaining.is_zero() {
                 return;
@@ -480,16 +475,8 @@ mod tests {
         let dedup = PunchAttemptDeduplicator::new();
         let a = dedup.claim("p", 1, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, NOW);
         assert!(a.is_some());
-        let claim = dedup.claim_with_rendezvous(
-            "p",
-            1,
-            0,
-            0,
-            PUNCH_PRIORITY_SYNCHRONIZED,
-            None,
-            None,
-            NOW,
-        );
+        let claim =
+            dedup.claim_with_rendezvous("p", 1, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, None, NOW);
         match claim {
             RendezvousPunchClaim::Deferred(d) => {
                 assert_eq!(d.reason, PunchClaimDeferredReason::SameEpochActive)
@@ -501,7 +488,9 @@ mod tests {
     #[test]
     fn higher_priority_preempts_and_cancels() {
         let dedup = PunchAttemptDeduplicator::new();
-        let low = dedup.claim("p", 1, 0, 0, PUNCH_PRIORITY_BACKGROUND, None, NOW).unwrap();
+        let low = dedup
+            .claim("p", 1, 0, 0, PUNCH_PRIORITY_BACKGROUND, None, NOW)
+            .unwrap();
         let high = dedup
             .claim("p", 1, 0, 0, PUNCH_PRIORITY_HARD_HARD, None, NOW)
             .unwrap();
@@ -515,16 +504,8 @@ mod tests {
         let _high = dedup
             .claim("p", 1, 0, 0, PUNCH_PRIORITY_HARD_HARD, None, NOW)
             .unwrap();
-        let claim = dedup.claim_with_rendezvous(
-            "p",
-            1,
-            0,
-            0,
-            PUNCH_PRIORITY_SYNCHRONIZED,
-            None,
-            None,
-            NOW,
-        );
+        let claim =
+            dedup.claim_with_rendezvous("p", 1, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, None, NOW);
         match claim {
             RendezvousPunchClaim::Deferred(d) => {
                 assert_eq!(d.reason, PunchClaimDeferredReason::LowerPriorityActive)
@@ -537,16 +518,8 @@ mod tests {
     fn retired_peer_session_rejects_late_claim() {
         let dedup = PunchAttemptDeduplicator::new();
         dedup.retire_peer_session("p", 3);
-        let claim = dedup.claim_with_rendezvous(
-            "p",
-            3,
-            0,
-            0,
-            PUNCH_PRIORITY_SYNCHRONIZED,
-            None,
-            None,
-            NOW,
-        );
+        let claim =
+            dedup.claim_with_rendezvous("p", 3, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, None, NOW);
         assert_eq!(claim, RendezvousPunchClaim::RejectedStalePeerSession);
     }
 
@@ -554,7 +527,15 @@ mod tests {
     fn first_send_protection_defers_a_preempting_refresh() {
         let dedup = PunchAttemptDeduplicator::new();
         let permit = dedup
-            .claim("p", 1, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, Some(NOW + 1_000), NOW)
+            .claim(
+                "p",
+                1,
+                0,
+                0,
+                PUNCH_PRIORITY_SYNCHRONIZED,
+                Some(NOW + 1_000),
+                NOW,
+            )
             .unwrap();
         permit.mark_first_send_started(NOW);
         // A higher-priority (fresh prediction) claim would normally preempt, but
@@ -581,7 +562,15 @@ mod tests {
     fn same_priority_refresh_is_same_epoch_deferred() {
         let dedup = PunchAttemptDeduplicator::new();
         let _permit = dedup
-            .claim("p", 1, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, Some(NOW + 1_000), NOW)
+            .claim(
+                "p",
+                1,
+                0,
+                0,
+                PUNCH_PRIORITY_SYNCHRONIZED,
+                Some(NOW + 1_000),
+                NOW,
+            )
             .unwrap();
         let claim = dedup.claim_with_rendezvous(
             "p",
@@ -604,7 +593,9 @@ mod tests {
     #[test]
     fn owner_count_keeps_record_for_cleanup() {
         let dedup = PunchAttemptDeduplicator::new();
-        let permit = dedup.claim("p", 1, 0, 0, PUNCH_PRIORITY_HARD_HARD, None, NOW).unwrap();
+        let permit = dedup
+            .claim("p", 1, 0, 0, PUNCH_PRIORITY_HARD_HARD, None, NOW)
+            .unwrap();
         let cleanup = permit.clone_for_cleanup();
         drop(permit);
         // The cleanup owner still holds the record.
@@ -616,7 +607,9 @@ mod tests {
     #[test]
     fn network_generation_change_preempts() {
         let dedup = PunchAttemptDeduplicator::new();
-        let old = dedup.claim("p", 1, 1, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, NOW).unwrap();
+        let old = dedup
+            .claim("p", 1, 1, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, NOW)
+            .unwrap();
         let new = dedup
             .claim("p", 1, 2, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, NOW)
             .unwrap();
@@ -629,16 +622,8 @@ mod tests {
         let dedup = PunchAttemptDeduplicator::new();
         dedup.retire_peer_session("p", 5);
         dedup.retire_peer_session("p", 3); // older must not lower the tombstone
-        let claim = dedup.claim_with_rendezvous(
-            "p",
-            4,
-            0,
-            0,
-            PUNCH_PRIORITY_SYNCHRONIZED,
-            None,
-            None,
-            NOW,
-        );
+        let claim =
+            dedup.claim_with_rendezvous("p", 4, 0, 0, PUNCH_PRIORITY_SYNCHRONIZED, None, None, NOW);
         assert_eq!(claim, RendezvousPunchClaim::RejectedStalePeerSession);
     }
 }
