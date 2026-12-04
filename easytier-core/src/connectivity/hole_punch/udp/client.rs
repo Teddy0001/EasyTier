@@ -281,6 +281,30 @@ where
         let sequence: Vec<u16> = history.iter().copied().collect();
         let model = super::port_model::build_model(&sequence, None, 0);
         if model.kind.is_predictable() {
+            // Admission view: infer the coarse allocation behavior from the
+            // observed sequence so the model and the RFC4787 axis never
+            // disagree (ported P2WLAN `infer_allocation_model` +
+            // `allocation_from_admission`).
+            let observations: Vec<super::port_model::MappingObservation> = sequence
+                .iter()
+                .enumerate()
+                .map(|(idx, port)| super::port_model::MappingObservation {
+                    sequence: idx as u16,
+                    observed_port: *port,
+                    observed_ip: std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                    sent_at_ms: idx as u64,
+                    responded_at_ms: idx as u64 + 1,
+                })
+                .collect();
+            let admission = super::port_model::infer_allocation_model(&observations);
+            let allocation_axis = super::nat_caps::allocation_from_admission(&admission);
+            tracing::debug!(
+                model = model.kind.label(),
+                admission = admission.kind.label(),
+                predictable = admission.kind.is_predictable(),
+                ?allocation_axis,
+                "easy-sym allocation admission"
+            );
             // Ranking carries the learned stride as a secondary hypothesis and
             // the CGNAT consumption window for the rendezvous wait.
             let candidates = super::port_model::predict_ports_with_learning(
