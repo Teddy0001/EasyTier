@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use anyhow::Error;
+use atomic_shim::AtomicU64;
 use dashmap::DashMap;
 use quanta::Instant;
 use tokio::{
@@ -40,7 +41,10 @@ struct SignalingHandshakeTransport<S> {
     /// none). Sent with the first (Offer) exchange; the responder's echo is
     /// checked against it within `HARD_HARD_RESPONSE_DEADLINE_TOLERANCE`
     /// (ported `response_deadline_matches`).
-    requested_deadline_ms: std::sync::atomic::AtomicU64,
+    ///
+    /// Uses `atomic_shim::AtomicU64` so the 32-bit targets (mips/mipsel)
+    /// without native 64-bit atomics still build (same as the rest of the crate).
+    requested_deadline_ms: AtomicU64,
 }
 
 #[async_trait::async_trait]
@@ -532,7 +536,7 @@ where
             // Request the shared rendezvous deadline: now + the punch lead,
             // matching what the initiator will schedule (`run` uses the same
             // lead). The responder's echo is checked within tolerance.
-            requested_deadline_ms: std::sync::atomic::AtomicU64::new(
+            requested_deadline_ms: AtomicU64::new(
                 monotonic_now_ms()
                     .saturating_add(super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64),
             ),
