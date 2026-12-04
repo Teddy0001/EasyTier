@@ -17,6 +17,21 @@
 `easytier-core` 全量 **1137 passed / 0 failed / 1 ignored**。
 仅剩 **A6 / B7 / F\*** 属**真机验收门**（需双端对称环境）。
 
+### 收口（2026-12-04，第二轮）
+
+- **WS7 补实**：`NatCapabilities::from_observations` 的 allocation 轴改由准入视图
+  （`infer_allocation_model` + `allocation_from_admission`）推导，并真正进入
+  `get_punch_hole_method_with_caps`（高熵对端由 easy 窗放宽为 `SymToSym`）。
+- **WS2 补实**：`sym_to_sym` 第 0 轮**总是**对齐共享 punch 时刻
+  （有握手则 `agreed_start_at_ms`，否则 `relay_assisted_punch_at_ms`），并在退避循环前
+  发一轮**有界 micro-window warm-up**（命中即返回），不再有"算出但丢弃"的占位。
+- **已知忠实移植残留（带注释 `#[allow(dead_code)]`，约 18 处）**：均为 token-only 握手
+  下**无 wire 路径**的项，例如 `response_deadline_matches`/`fixed_step_rendezvous_targets`
+  （握手不携带候选窗口/独立 deadline，强接即造假）、learner 的 advertised-step（无对端步长来源）、
+  dedup 的低层原语（被 `claim_with_rendezvous` 取代）。**非"未接线"，是"无处接"**，留待
+  真实需要时（如带候选列表的握手）启用。
+
+
 ---
 
 | Phase | 原方案要求 | 现状 | 状态 |
