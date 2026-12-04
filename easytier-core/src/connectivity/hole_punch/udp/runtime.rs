@@ -171,6 +171,10 @@ pub struct ExchangeHardHardPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ExchangeHardHardPlanResponse {
     pub token: String,
+    /// Echo of the requester's server-clock rendezvous deadline, so the
+    /// initiator can verify it is within tolerance (ported
+    /// `response_deadline_matches`). Absent on legacy peers.
+    pub epoch_ms: Option<u64>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

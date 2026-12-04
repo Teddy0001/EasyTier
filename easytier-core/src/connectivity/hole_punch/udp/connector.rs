@@ -36,6 +36,11 @@ pub struct UdpSymPunchLock {
 /// Adapter that drives the Hard↔Hard handshake over the peer RPC.
 struct SignalingHandshakeTransport<S> {
     signaling: std::sync::Arc<S>,
+    /// The rendezvous deadline this endpoint requests (server-clock ms; 0 =
+    /// none). Sent with the first (Offer) exchange; the responder's echo is
+    /// checked against it within `HARD_HARD_RESPONSE_DEADLINE_TOLERANCE`
+    /// (ported `response_deadline_matches`).
+    requested_deadline_ms: std::sync::atomic::AtomicU64,
 }
 
 #[async_trait::async_trait]
@@ -44,18 +49,30 @@ where
     S: UdpHolePunchSignaling + 'static,
 {
     async fn exchange(&self, dst_peer_id: PeerId, token: String) -> Option<String> {
-        self.signaling
-            .exchange_hard_hard_plan(
-                dst_peer_id,
-                super::ExchangeHardHardPlan {
-                    token,
-                    epoch_ms: None,
-                },
-            )
+        use std::sync::atomic::Ordering;
+        let requested = self.requested_deadline_ms.load(Ordering::Acquire);
+        let epoch_ms = (requested > 0).then_some(requested);
+        let response = self
+            .signaling
+            .exchange_hard_hard_plan(dst_peer_id, super::ExchangeHardHardPlan { token, epoch_ms })
             .await
-            .ok()
-            .map(|response| response.token)
-            .filter(|token| !token.is_empty())
+            .ok()?;
+        // A responder that echoes a deadline must match ours within tolerance;
+        // a mismatch means a stale/forged rendezvous and the handshake declines
+        // (ported `response_deadline_matches`).
+        if requested > 0
+            && let Some(echoed) = response.epoch_ms
+            && !super::hard_hard::plan::response_deadline_matches(requested, echoed)
+        {
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                requested,
+                echoed,
+                "hard-hard rendezvous deadline mismatch; declining"
+            );
+            return None;
+        }
+        Some(response.token).filter(|token| !token.is_empty())
     }
 }
 
@@ -512,6 +529,13 @@ where
         );
         let transport = SignalingHandshakeTransport {
             signaling: self.signaling.clone(),
+            // Request the shared rendezvous deadline: now + the punch lead,
+            // matching what the initiator will schedule (`run` uses the same
+            // lead). The responder's echo is checked within tolerance.
+            requested_deadline_ms: std::sync::atomic::AtomicU64::new(
+                monotonic_now_ms()
+                    .saturating_add(super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64),
+            ),
         };
         let now_ms = monotonic_now_ms();
         match initiator.run(&transport, now_ms).await {

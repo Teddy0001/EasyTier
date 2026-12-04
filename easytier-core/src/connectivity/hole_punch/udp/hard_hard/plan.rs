@@ -60,11 +60,6 @@ pub fn punch_window_is_usable(now_ms: u64, punch_at_ms: u64) -> bool {
 }
 
 /// Whether a received deadline is within tolerance of the expected one.
-///
-/// Kept as a faithful port; the connector currently binds the start exactly
-/// (see the READY/SYNC digest check), so this tolerance helper has no caller
-/// yet.
-#[allow(dead_code)]
 pub fn response_deadline_matches(expected_ms: u64, received_ms: u64) -> bool {
     expected_ms.abs_diff(received_ms) <= HARD_HARD_RESPONSE_DEADLINE_TOLERANCE.as_millis() as u64
 }

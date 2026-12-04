@@ -312,6 +312,10 @@ message ExchangeHardHardPlanResponse {
   // The receiver's reciprocal token, or empty when it declines / does not
   // support Hard<->Hard.
   string token = 1;
+  // Echo of the requester's requested rendezvous deadline (server clock ms).
+  // The initiator checks it is within tolerance of what it computed
+  // (ported `response_deadline_matches`); absent on legacy peers.
+  optional uint64 epoch_ms = 2;
 }
 
 message TcpHolePunchRequest { common.SocketAddr connector_mapped_addr = 1; }

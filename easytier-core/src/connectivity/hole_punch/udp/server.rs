@@ -489,6 +489,7 @@ where
         if !crate::connectivity::hole_punch::udp::HardHardCoordination::looks_like(&request.token) {
             return Ok(ExchangeHardHardPlanResponse {
                 token: String::new(),
+                epoch_ms: request.epoch_ms,
             });
         }
         let answer = crate::connectivity::hole_punch::udp::hard_hard_respond(
@@ -501,6 +502,9 @@ where
         );
         Ok(ExchangeHardHardPlanResponse {
             token: answer.unwrap_or_default(),
+            // Echo the requester's deadline so it can verify tolerance
+            // (ported `response_deadline_matches`).
+            epoch_ms: request.epoch_ms,
         })
     }
 }

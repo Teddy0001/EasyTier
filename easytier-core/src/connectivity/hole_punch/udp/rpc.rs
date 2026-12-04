@@ -153,6 +153,7 @@ fn exchange_hard_hard_plan_response_from_rpc(
 ) -> crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse {
     crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse {
         token: response.token,
+        epoch_ms: response.epoch_ms,
     }
 }
 
@@ -170,6 +171,7 @@ fn exchange_hard_hard_plan_response_to_rpc(
 ) -> ExchangeHardHardPlanResponse {
     ExchangeHardHardPlanResponse {
         token: response.token,
+        epoch_ms: response.epoch_ms,
     }
 }
 
@@ -888,11 +890,13 @@ mod tests {
     fn exchange_hard_hard_plan_dto_round_trip() {
         let request = CoreExchangeHardHardPlanResponse {
             token: "hh2:AAAA".to_string(),
+            epoch_ms: Some(1_700_000_000),
         };
         assert_eq!(
             exchange_hard_hard_plan_response_to_rpc(request.clone()),
             ExchangeHardHardPlanResponse {
-                token: "hh2:AAAA".to_string()
+                token: "hh2:AAAA".to_string(),
+                epoch_ms: Some(1_700_000_000),
             }
         );
 
