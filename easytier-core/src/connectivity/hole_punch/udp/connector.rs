@@ -605,6 +605,25 @@ where
         ))
     }
 
+    /// Log the observed session-ledger state at the point the sweep is claimed:
+    /// how many sessions are live for the peer and the identity-domain tuple
+    /// used to fence late responses. Diagnostics only.
+    async fn log_hard_hard_ledger_state(&self, peer_id: PeerId, token: &str, now_ms: u64) {
+        let ledger = self.hard_hard_ledger.lock().await;
+        let peer = peer_id.to_string();
+        let live = ledger.live_for_peer(&peer, now_ms);
+        let total = ledger.len();
+        let domains = ledger.by_token(&peer, token).map(|record| record.domains());
+        tracing::debug!(
+            dst_peer_id = ?peer_id,
+            live_sessions = live,
+            total_sessions = total,
+            empty = ledger.is_empty(),
+            ?domains,
+            "hard-hard ledger state"
+        );
+    }
+
     #[tracing::instrument(skip(self))]
     async fn sym_to_sym(self: Arc<Self>, task_info: UdpPunchTaskInfo) -> Result<(), Error> {
         // Both endpoints are sym/NAT4, so neither side can hand over a stable
@@ -660,6 +679,12 @@ where
                 return Ok(());
             }
         };
+        tracing::debug!(
+            dst_peer_id = ?task_info.dst_peer_id,
+            session_id = permit.session_id(),
+            "hard-hard punch session claimed (priority={})",
+            super::dedup::PUNCH_PRIORITY_HARD_HARD
+        );
 
         // Hard↔Hard rendezvous exchange: run the ported handshake and, on
         // agreement, claim an authoritative session-ledger entry. Only the
@@ -689,9 +714,37 @@ where
                     start_at_ms,
                     now_ms,
                 ) {
-                    ledger.insert(record);
-                    ledger.mark_sweeping(&task_info.dst_peer_id.to_string(), &token);
+                    // Use the four-fence admission before the synchronized send:
+                    // plan present, not already direct, punch window usable.
+                    let admitted = record.coordinated_plan.as_ref().map(|plan| {
+                        ledger
+                            .admit(
+                                &task_info.dst_peer_id.to_string(),
+                                &token,
+                                plan,
+                                1,
+                                1,
+                                false,
+                                now_ms,
+                                start_at_ms,
+                            )
+                            .is_ok()
+                    });
+                    match admitted {
+                        Some(true) => {
+                            ledger.insert(record);
+                            ledger.mark_sweeping(&task_info.dst_peer_id.to_string(), &token);
+                        }
+                        Some(false) => tracing::debug!(
+                            dst_peer_id = ?task_info.dst_peer_id,
+                            "hard-hard session not admitted into ledger"
+                        ),
+                        None => {}
+                    }
                 }
+                drop(ledger);
+                self.log_hard_hard_ledger_state(task_info.dst_peer_id, &token, now_ms)
+                    .await;
             }
             HardHardRendezvous::Declined => tracing::debug!(
                 dst_peer_id = ?task_info.dst_peer_id,
