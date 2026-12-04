@@ -785,6 +785,21 @@ fn generate_candidates(
                     },
                 });
             }
+            // A shared CGNAT may consume ports between our observations, so the
+            // peer's real next mapping can be a *shorter* stride than the batch
+            // median. Emit the unit-stride successors as a bounded contention
+            // hypothesis (ported P2WLAN `ContentionHypothesis`) only when the
+            // batch is not already highly trusted, so a clean fixed-step
+            // sequence is not diluted.
+            if effective_step.unsigned_abs() > 1 && model.confidence < 95 {
+                for distance in 1..=3u8 {
+                    candidates.push(PredictionCandidate {
+                        port: modular_add_wide(last, i64::from(distance)),
+                        rank: 0,
+                        reason: PredictionReason::ContentionHypothesis { step: 1, distance },
+                    });
+                }
+            }
         }
         PortModelKind::MonotonicWindow { direction } => {
             // No justified top-1 stride; probe the bounded adjacent window in
