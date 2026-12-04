@@ -671,25 +671,35 @@ where
                 "hard-hard latest safe start"
             );
         }
-        // Mark the covered fields as read so the record stays a faithful port.
-        let _ = (
-            &record.session_id,
-            record.initiator,
-            &record.coordinated_plan,
-            record.remote_network_generation,
-            record.local_prediction_confidence,
-            record.remote_prediction_confidence,
-            record.requested_birthday_level,
-            record.generated_candidate_count,
-            record.signaled_candidate_count,
-            record.birthday,
-            &record.requested_socket_indices,
-            record.requested_socket_count,
-            &record.prediction_window,
-            &record.remote_prediction,
-            &record.measurement,
-            record.attempt_count,
-        );
+        // Summarize the claimed session (reads the ported fields) and resolve
+        // the agreed strategy's peer targets + the responder's deterministic
+        // fixed-step order (ported `remote_targets` + `fixed_step_rendezvous_*`).
+        if let Some(coordination) = record.coordinated_plan.as_ref() {
+            let order = super::hard_hard::plan::fixed_step_rendezvous_order(
+                record.prediction_window.len().max(1),
+                !record.initiator,
+                coordination.phase,
+            );
+            let targets = coordination.remote_targets(&record.prediction_window);
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                session_id = %record.session_id,
+                initiator = record.initiator,
+                birthday = record.birthday,
+                requested_birthday_level = record.requested_birthday_level,
+                generated = record.generated_candidate_count,
+                signaled = record.signaled_candidate_count,
+                requested_sockets = record.requested_socket_count,
+                attempts = record.attempt_count,
+                remote_network_generation = record.remote_network_generation,
+                local_prediction_confidence = record.local_prediction_confidence,
+                remote_prediction_confidence = record.remote_prediction_confidence,
+                fixed_step_order_len = order.len(),
+                remote_targets = targets.as_ref().map(|t| t.len()).unwrap_or(0),
+                measurement_completed = record.measurement.measurement_completed_at_ms.is_some(),
+                "hard-hard session summary"
+            );
+        }
         Some(record)
     }
 
@@ -730,9 +740,9 @@ where
             dst_peer_id = ?task_info.dst_peer_id,
             interval_ms = schedule.interval_ms,
             packet_count = schedule.packet_count,
+            sweep_deadline_ms = super::hard_hard::sweep_deadline().as_millis() as u64,
             "hard-hard sym_to_sym uses fused sweep schedule"
         );
-        let _ = schedule;
 
         // Claim the global punch session first: one active punch per peer, with
         // preemption by priority/epoch/generation and first-send protection.
@@ -821,12 +831,59 @@ where
                     match admitted {
                         Some(true) => {
                             ledger.insert(record);
+                            // Bind the agreed start into the ledger (SYNC
+                            // deadline bound to the transcript) so a late or
+                            // forged start cannot reactivate the session.
+                            let activated = ledger
+                                .by_token(&task_info.dst_peer_id.to_string(), &token)
+                                .and_then(|record| record.coordinated_plan.as_ref())
+                                .and_then(|plan| plan.agreement)
+                                .map(|agreement| {
+                                    ledger.activate_start(
+                                        &task_info.dst_peer_id.to_string(),
+                                        &token,
+                                        start_at_ms,
+                                        agreement,
+                                        now_ms,
+                                        None,
+                                    )
+                                })
+                                .unwrap_or(false);
+                            tracing::debug!(
+                                dst_peer_id = ?task_info.dst_peer_id,
+                                activated,
+                                "hard-hard session start activation"
+                            );
                             ledger.mark_sweeping(&task_info.dst_peer_id.to_string(), &token);
                         }
-                        Some(false) => tracing::debug!(
-                            dst_peer_id = ?task_info.dst_peer_id,
-                            "hard-hard session not admitted into ledger"
-                        ),
+                        Some(false) => {
+                            // Report the specific admission fence that rejected
+                            // the claim (ported `ClaimFailure::label`).
+                            let reason = ledger
+                                .admit(
+                                    &task_info.dst_peer_id.to_string(),
+                                    &token,
+                                    record.coordinated_plan.as_ref().unwrap(),
+                                    1,
+                                    1,
+                                    false,
+                                    now_ms,
+                                    start_at_ms,
+                                )
+                                .err()
+                                .map(|failure| match failure {
+                                    super::hard_hard::ClaimFailure::GenerationQuotaUnavailable => {
+                                        "generation_quota_unavailable"
+                                    }
+                                    other => other.label(),
+                                })
+                                .unwrap_or("unknown");
+                            tracing::debug!(
+                                dst_peer_id = ?task_info.dst_peer_id,
+                                reason,
+                                "hard-hard session not admitted into ledger"
+                            );
+                        }
                         None => {}
                     }
                 }
