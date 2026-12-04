@@ -40,3 +40,8 @@
 
 - **手机顺序对称（可预测）+ 有公网 IPv6** → 落在 SymToCone 生日攻击射程内。
 - PC↔手机组合已有 **5/5 = 100%** 打洞直连（25ms），见 `test/results.md`。
+
+## 相关
+
+- 会合节点之间的发现隔离性：见 `discovery-isolation.md`。
+- 会合节点与 STUN 判型服务器的配置入口 / 默认清单：见 `endpoint-config.md`。

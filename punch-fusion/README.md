@@ -21,6 +21,8 @@ punch-fusion/
     execution-plan.md # 执行计划（剩余任务 + 每项验收门）
     progress.md      # 进度日志（每阶段/每次改动）
     nat-profile.md   # 实测网络画像（手机 / PC）
+    discovery-isolation.md # 会合节点隔离性实测（两端连不同社区节点能否互通）
+    endpoint-config.md     # 端点配置：会合节点 vs STUN 判型服务器（默认值 + 可配入口）
     webui-official.md     # Web UI（复用官方 UI）实现与验收
     web-console-guide.md  # 网页控制台配置项说明 + 低延迟/高带宽建议
     android-apk-github-actions.md # 安卓 APK 云端构建（GitHub Actions）
