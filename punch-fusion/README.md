@@ -23,6 +23,7 @@ punch-fusion/
     nat-profile.md   # 实测网络画像（手机 / PC）
     discovery-isolation.md # 会合节点隔离性实测（两端连不同社区节点能否互通）
     endpoint-config.md     # 端点配置：会合节点 vs STUN 判型服务器（默认值 + 可配入口）
+    wiring-plan.md    # 执行清单：P2WLAN 全量接线 + 打洞提速（默认不变）
     webui-official.md     # Web UI（复用官方 UI）实现与验收
     web-console-guide.md  # 网页控制台配置项说明 + 低延迟/高带宽建议
     android-apk-github-actions.md # 安卓 APK 云端构建（GitHub Actions）
