@@ -545,6 +545,7 @@ where
         // lower peer id runs this task, and the peer only answers if it also
         // supports the ported protocol. Unknown/absent answer keeps the legacy
         // sweep without a ledger entry.
+        let mut agreed_start_at_ms: Option<u64> = None;
         match self.hard_hard_rendezvous(task_info.dst_peer_id).await {
             HardHardRendezvous::Agreed {
                 strategy,
@@ -556,6 +557,7 @@ where
                     start_at_ms,
                     "hard-hard rendezvous agreed; claiming session"
                 );
+                agreed_start_at_ms = Some(start_at_ms);
                 let token = self_peer_token(task_info.dst_peer_id);
                 let mut ledger = self.hard_hard_ledger.lock().await;
                 let now_ms = monotonic_now_ms();
@@ -585,12 +587,36 @@ where
         let cancellation = permit.cancellation();
         permit.mark_first_send_started(now_ms);
 
+        // C=0 rendezvous window (ported P2WLAN `MicroWindow`): when the
+        // handshake agreed a shared start, the first sweep round is aligned to
+        // `punch_at_ms` and bounded by the micro-window budget so both sides
+        // fire inside the same short window instead of drifting apart.
+        let c0_window = super::rendezvous::MicroWindow::c0();
+        if super::rendezvous::deadline_is_stale(agreed_start_at_ms, monotonic_now_ms()) {
+            tracing::debug!(
+                dst_peer_id = ?task_info.dst_peer_id,
+                ?agreed_start_at_ms,
+                "hard-hard rendezvous start already stale; firing immediately"
+            );
+        }
+
         loop {
             backoff.sleep_for_next_backoff().await;
 
             if self.should_skip_blacklisted(task_info.dst_peer_id) {
                 break;
             }
+
+            // Only the first round is aligned to the agreed start; later rounds
+            // re-sweep after backoff.
+            let punch_at_ms = if round == 0 { agreed_start_at_ms } else { None };
+            // First (c0) round uses the bounded micro-window budget; later
+            // rounds use the full sweep deadline.
+            let round_deadline = if round == 0 {
+                std::time::Duration::from_millis(c0_window.deadline_ms)
+            } else {
+                super::hard_hard::HARD_HARD_SWEEP_DEADLINE
+            };
 
             // One bounded sweep round under the fused Hard↔Hard deadline; a
             // hang is attributed as DeadlineExceeded instead of stalling the
@@ -602,9 +628,9 @@ where
                 let dst_peer_id = task_info.dst_peer_id;
                 super::hard_hard::run_bounded_send(
                     &cancellation,
-                    super::hard_hard::HARD_HARD_SWEEP_DEADLINE,
+                    round_deadline,
                     monotonic_now_ms(),
-                    None,
+                    punch_at_ms,
                     || async {
                         client
                             .do_hole_punching(dst_peer_id, round, &mut port_idx, my_nat_type)
