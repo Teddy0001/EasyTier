@@ -169,6 +169,7 @@ where
     /// priority/epoch/generation preemption and first-send protection.
     punch_dedup: super::dedup::PunchAttemptDeduplicator,
     try_cone_before_sym: Arc<AtomicBool>,
+    tuning: PunchTuning,
     pub sym_to_cone_client: UdpSymToConePunchClient<R, S>,
     pub both_easy_sym_client: UdpBothEasySymPunchClient<R, S>,
 }
@@ -194,6 +195,7 @@ where
             try_cone_before_sym: Arc::new(AtomicBool::new(
                 parts.try_cone_before_sym.load(Ordering::Relaxed),
             )),
+            tuning: parts.tuning,
             sym_to_cone_client: UdpSymToConePunchClient::with_tuning(
                 parts.runtime.clone(),
                 parts.signaling.clone(),
@@ -287,6 +289,98 @@ where
                 false
             }
         }
+    }
+
+    /// One bounded sweep round for a symmetric pair: run the SymToCone client
+    /// under the shared listener lock, attributed by `run_bounded_send` (ported
+    /// P2WLAN `run_owned_punch_session_with_deadline`). A hang is attributed as
+    /// DeadlineExceeded instead of stalling the task forever.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_sym_sweep_round(
+        &self,
+        dst_peer_id: PeerId,
+        round: u32,
+        port_idx: &mut usize,
+        my_nat_type: UdpNatType,
+        cancellation: &super::hard_hard::SessionCancellation,
+        deadline: std::time::Duration,
+        punch_at_ms: Option<u64>,
+    ) -> Result<Option<UdpPunchSocket>, UdpHolePunchClientError> {
+        let (outcome, ret) = {
+            let _lock = self.sym_punch_lock.lock().await;
+            let client = &self.sym_to_cone_client;
+            super::hard_hard::run_bounded_send(
+                cancellation,
+                deadline,
+                monotonic_now_ms(),
+                punch_at_ms,
+                || async {
+                    client
+                        .do_hole_punching(dst_peer_id, round, port_idx, my_nat_type)
+                        .await
+                },
+            )
+            .await
+        };
+        match (outcome, ret) {
+            (super::hard_hard::SessionOutcome::Completed, Some(result)) => result,
+            (outcome, _) => Err(anyhow::anyhow!("hard-hard sweep round {:?}", outcome).into()),
+        }
+    }
+
+    /// Bounded background retry loop (ported P2WLAN `probe_loop`). After the
+    /// fast rounds are exhausted, keep a slow, capped re-probe alive (relay
+    /// still carries traffic) until it succeeds or the budget runs out.
+    async fn run_punch_probe_loop(
+        &self,
+        dst_peer_id: PeerId,
+        my_nat_type: UdpNatType,
+        port_idx: &mut usize,
+        round: &mut u32,
+        cancellation: &super::hard_hard::SessionCancellation,
+    ) -> bool {
+        // `run_probe_loop` calls the closure repeatedly until it returns `true`.
+        // Keep the mutable cursor in atomics so the closure is `FnMut` and the
+        // captured state stays `Sync`.
+        use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
+        let port_cell = AtomicUsize::new(*port_idx);
+        let round_cell = AtomicU32::new(*round);
+        let success = AtomicBool::new(false);
+        super::probe_loop::run_probe_loop(
+            super::probe_loop::ProbeLoop::background(),
+            |_cycle| async {
+                if self.should_skip_blacklisted(dst_peer_id) {
+                    return true;
+                }
+                let mut round_now = round_cell.load(Ordering::Relaxed);
+                let mut port_now = port_cell.load(Ordering::Relaxed);
+                let ret = self
+                    .run_sym_sweep_round(
+                        dst_peer_id,
+                        round_now,
+                        &mut port_now,
+                        my_nat_type,
+                        cancellation,
+                        super::hard_hard::HARD_HARD_SWEEP_DEADLINE,
+                        None,
+                    )
+                    .await;
+                let ret = self.map_client_result(dst_peer_id, ret);
+                let ok = self
+                    .handle_punch_result(ret, None, Some(&mut round_now))
+                    .await;
+                round_cell.store(round_now, Ordering::Relaxed);
+                port_cell.store(port_now, Ordering::Relaxed);
+                if ok {
+                    success.store(true, Ordering::Relaxed);
+                }
+                ok
+            },
+        )
+        .await;
+        *round = round_cell.load(Ordering::Relaxed);
+        *port_idx = port_cell.load(Ordering::Relaxed);
+        success.load(Ordering::Relaxed)
     }
 
     #[tracing::instrument(skip(self))]
@@ -618,37 +712,38 @@ where
                 super::hard_hard::HARD_HARD_SWEEP_DEADLINE
             };
 
-            // One bounded sweep round under the fused Hard↔Hard deadline; a
-            // hang is attributed as DeadlineExceeded instead of stalling the
-            // task forever. The shared listener lock is held across the round.
-            let (outcome, ret) = {
-                let _lock = self.sym_punch_lock.lock().await;
-                let client = &self.sym_to_cone_client;
-                let my_nat_type = task_info.my_nat_type;
-                let dst_peer_id = task_info.dst_peer_id;
-                super::hard_hard::run_bounded_send(
+            let ret = self
+                .run_sym_sweep_round(
+                    task_info.dst_peer_id,
+                    round,
+                    &mut port_idx,
+                    task_info.my_nat_type,
                     &cancellation,
                     round_deadline,
-                    monotonic_now_ms(),
                     punch_at_ms,
-                    || async {
-                        client
-                            .do_hole_punching(dst_peer_id, round, &mut port_idx, my_nat_type)
-                            .await
-                    },
                 )
-                .await
-            };
-            let ret = match (outcome, ret) {
-                (super::hard_hard::SessionOutcome::Completed, Some(result)) => result,
-                (outcome, _) => Err(anyhow::anyhow!("hard-hard sweep round {:?}", outcome).into()),
-            };
+                .await;
             let ret = self.map_client_result(task_info.dst_peer_id, ret);
 
             if self
                 .handle_punch_result(ret, Some(&mut backoff), Some(&mut round))
                 .await
             {
+                break;
+            }
+
+            // Hand off to the ported bounded background retry once the fast
+            // rounds are exhausted: a slow, capped re-probe loop (relay keeps
+            // carrying traffic meanwhile) instead of an unbounded spin.
+            if round >= self.tuning.sym_fast_rounds {
+                self.run_punch_probe_loop(
+                    task_info.dst_peer_id,
+                    task_info.my_nat_type,
+                    &mut port_idx,
+                    &mut round,
+                    &cancellation,
+                )
+                .await;
                 break;
             }
         }

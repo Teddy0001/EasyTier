@@ -41,6 +41,9 @@ pub struct PunchTuning {
     /// Rendezvous lead: how long the responder waits before scanning so the two
     /// sides' send windows overlap (both-symmetric only). 0 disables the wait.
     pub rendezvous_lead_ms: u32,
+    /// Number of fast synchronous sweep rounds before handing off to the
+    /// bounded background retry loop (ported P2WLAN `probe_loop`).
+    pub sym_fast_rounds: u32,
 }
 
 impl PunchTuning {
@@ -56,6 +59,7 @@ impl PunchTuning {
             hard_sym_scan_min: 600,
             hard_sym_scan_max: 800,
             rendezvous_lead_ms: 300,
+            sym_fast_rounds: 4,
         }
     }
 
@@ -71,6 +75,7 @@ impl PunchTuning {
             hard_sym_scan_min: 300,
             hard_sym_scan_max: 500,
             rendezvous_lead_ms: 150,
+            sym_fast_rounds: 3,
         }
     }
 
@@ -86,6 +91,7 @@ impl PunchTuning {
             hard_sym_scan_min: 1000,
             hard_sym_scan_max: 1200,
             rendezvous_lead_ms: 500,
+            sym_fast_rounds: 6,
         }
     }
 
