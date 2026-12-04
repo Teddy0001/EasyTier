@@ -20,10 +20,12 @@ use crate::{
     socket::udp::{UdpBindOptions, VirtualUdpSocket},
 };
 
+use super::predict::DirectionPattern;
 use super::{
-    ModeledPortPredictor, PunchTuning, SelectPunchListener, SendPunchPacketBothEasySym,
-    SendPunchPacketCone, SendPunchPacketEasySym, SendPunchPacketHardSym, UdpHolePunchRuntime,
-    UdpHolePunchSignalError, UdpHolePunchSignaling, UdpNatType, UdpPunchSocket, UdpSocketArray,
+    LearnedPortPredictor, ModeledPortPredictor, PunchTuning, SelectPunchListener,
+    SendPunchPacketBothEasySym, SendPunchPacketCone, SendPunchPacketEasySym,
+    SendPunchPacketHardSym, UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchSignaling,
+    UdpNatType, UdpPunchSocket, UdpSocketArray,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -195,6 +197,10 @@ where
     base_port_history: StdMutex<VecDeque<u16>>,
     /// Next index to push into `base_port_history`.
     base_port_cursor: AtomicUsize,
+    /// Cross-round adaptive predictor for the peer's allocation stride and
+    /// direction (ported P2WLAN `LearnedPortPredictor`). The client is
+    /// long-lived, so learning persists between punch rounds.
+    predictor: StdMutex<LearnedPortPredictor>,
     tuning: PunchTuning,
 }
 
@@ -222,8 +228,22 @@ where
             punch_predictably: AtomicBool::new(true),
             base_port_history: StdMutex::new(VecDeque::new()),
             base_port_cursor: AtomicUsize::new(0),
+            predictor: StdMutex::new(LearnedPortPredictor::new()),
             tuning,
         }
+    }
+
+    /// Reset the cross-round port learner (network change / reconnect).
+    pub fn reset_predictor(&self) {
+        self.predictor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .reset();
+        let mut history = self
+            .base_port_history
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        history.clear();
     }
 
     /// Build the outbound candidate list for the peer's fresh mapping.
@@ -246,13 +266,35 @@ where
                 .wrapping_add(1),
             Ordering::Relaxed,
         );
+        // Feed the cross-round learner the peer's advertised base, then train
+        // its stride/direction. Both drive the ranked prediction below.
+        let (step_estimate, reverse_window) = {
+            let mut predictor = self
+                .predictor
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            predictor.observe_base(base);
+            let step = predictor.estimate();
+            let reverse = matches!(predictor.direction(), DirectionPattern::Reverse);
+            (step, reverse)
+        };
         let sequence: Vec<u16> = history.iter().copied().collect();
         let model = super::port_model::build_model(&sequence, None, 0);
         if model.kind.is_predictable() {
-            super::port_model::predict_ports(&model, base)
-                .into_iter()
-                .map(|candidate| candidate.port)
-                .collect()
+            // Ranking carries the learned stride as a secondary hypothesis and
+            // the CGNAT consumption window for the rendezvous wait.
+            let candidates = super::port_model::predict_ports_with_learning(
+                &model,
+                base,
+                0,
+                0,
+                step_estimate,
+                reverse_window,
+            );
+            super::hard_hard::plan::bounded_prediction_window(
+                &candidates.iter().map(|c| c.port).collect::<Vec<_>>(),
+                self.tuning.max_predicted_ports,
+            )
         } else {
             Vec::new()
         }
@@ -620,10 +662,16 @@ where
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             pred.observe_base(remote_mapped_addr.port());
-            pred.candidates(
+            let candidates = pred.candidates(
                 remote_mapped_addr.port(),
                 peer_is_incremental,
                 self.tuning.easy_sym_scan_window,
+            );
+            // Bound the window while preserving the top hypotheses and the far
+            // edge (ported P2WLAN `bounded_prediction_window`).
+            super::hard_hard::plan::bounded_prediction_window(
+                &candidates,
+                self.tuning.max_predicted_ports,
             )
         };
         let mut scan_cursor = 0usize;
