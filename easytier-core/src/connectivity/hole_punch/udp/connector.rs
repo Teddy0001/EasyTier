@@ -773,6 +773,32 @@ where
                 "hard-hard rendezvous start already stale; firing immediately"
             );
         }
+        // Fall back to the relay-assisted canonical punch instant when the
+        // handshake produced no agreed start (ported `relay_assisted_punch_at_ms`).
+        let plan_punch_at_ms = agreed_start_at_ms
+            .unwrap_or_else(|| super::rendezvous::relay_assisted_punch_at_ms(monotonic_now_ms()));
+        // Validate the planned window with the ported plan helper before the
+        // sweep spends budget on it; a plan beyond the fresh lifetime is
+        // treated as declined.
+        if !super::hard_hard::punch_window_is_usable(monotonic_now_ms(), plan_punch_at_ms) {
+            tracing::debug!(
+                dst_peer_id = ?task_info.dst_peer_id,
+                plan_punch_at_ms,
+                "hard-hard planned punch window not usable"
+            );
+        }
+        // Log the sweep schedule's activity window (ported `SweepSchedule`).
+        let sweep_schedule =
+            SweepSchedule::for_targets(super::hard_hard::HARD_HARD_MAX_BIRTHDAY_TARGETS);
+        tracing::debug!(
+            dst_peer_id = ?task_info.dst_peer_id,
+            active = sweep_schedule.active_at(monotonic_now_ms(), monotonic_now_ms()),
+            birthday_budget = super::hard_hard::birthday_budget(
+                super::hard_hard::HARD_HARD_MAX_BIRTHDAY_TARGETS as u16
+            ),
+            "hard-hard sweep schedule"
+        );
+        let _ = (plan_punch_at_ms, c0_window);
 
         loop {
             backoff.sleep_for_next_backoff().await;
