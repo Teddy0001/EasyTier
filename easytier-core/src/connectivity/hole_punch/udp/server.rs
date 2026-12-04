@@ -235,7 +235,13 @@ where
             "send_punch_packet_easy_sym send to ports"
         );
 
-        for _ in 0..2 {
+        for pass in 0..2 {
+            if pass > 0 {
+                // Pause one sweep interval between the two passes so the two
+                // passes are not collapsed into one burst (ported
+                // `sweep_interval`).
+                crate::foundation::time::sleep(super::hard_hard::sweep_interval()).await;
+            }
             send_symmetric_hole_punch_packet(
                 &ports,
                 listener.clone(),
@@ -936,10 +942,22 @@ where
     S: VirtualUdpSocket + 'static,
 {
     tracing::debug!("sending hard symmetric hole punching packet");
+    // Port order comes from the ported P2WLAN sweep (`SweepIterator`, resumable
+    // cursor); the wall-clock bound comes from the sweep deadline. The iterator
+    // is refilled per step so the caller's `max_packets` budget is honored
+    // exactly, and the 1ms intra-scan pacing is preserved (coverage unchanged).
     let mut sent_packets = 0;
     let mut cur_port_idx = port_start_idx;
+    let start_ms = monotonic_now_ms();
     while sent_packets < max_packets {
-        let port = ports[cur_port_idx % ports.len()];
+        if super::hard_hard::sweep_expired(start_ms, monotonic_now_ms()) {
+            break;
+        }
+        let mut sweep = super::hard_hard::SweepIterator::new(ports, 1, cur_port_idx);
+        let Some(packet) = sweep.next() else {
+            break;
+        };
+        let port = packet.port;
         for pub_ip in public_ips {
             let addr = SocketAddr::V4(SocketAddrV4::new(*pub_ip, port));
             for _ in 0..3 {
@@ -948,10 +966,17 @@ where
             }
             sent_packets += 1;
         }
-        cur_port_idx = cur_port_idx.wrapping_add(1);
+        cur_port_idx = sweep.cursor();
         crate::foundation::time::sleep(Duration::from_millis(1)).await;
     }
     Ok(cur_port_idx % ports.len())
+}
+
+/// Monotonic milliseconds since process start, used to bound a sweep with
+/// [`super::hard_hard::sweep_expired`]. The absolute value is irrelevant.
+fn monotonic_now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 pub struct UdpBothEasySymPunchServer<R, T>
