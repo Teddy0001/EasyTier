@@ -38,6 +38,15 @@ pub enum UdpHolePunchClientError {
 
 pub type UdpHolePunchClientResult<T> = Result<T, UdpHolePunchClientError>;
 
+/// Human-readable direction label for logs.
+fn predictor_direction_label(reverse: bool) -> &'static str {
+    if reverse {
+        super::predict::DirectionPattern::Reverse.as_str()
+    } else {
+        super::predict::DirectionPattern::Forward.as_str()
+    }
+}
+
 const REMOTE_WAIT_TIME_MS: u64 = 5000;
 
 /// Legacy single-point offset (kept for the easy-sym→cone request base and
@@ -246,6 +255,16 @@ where
         history.clear();
     }
 
+    /// Train the learner with an authoritative stride the peer advertised
+    /// (from its modeled allocation). Exposed for the caller that has the peer
+    /// model in hand.
+    pub fn observe_advertised_step(&self, step: i16) {
+        self.predictor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .observe_advertised_step(step);
+    }
+
     /// Build the outbound candidate list for the peer's fresh mapping.
     ///
     /// Feeds the peer's advertised base port into the port model; when the
@@ -268,7 +287,7 @@ where
         );
         // Feed the cross-round learner the peer's advertised base, then train
         // its stride/direction. Both drive the ranked prediction below.
-        let (step_estimate, reverse_window) = {
+        let (step_estimate, reverse_window, learner_confidence, learner_revisions) = {
             let mut predictor = self
                 .predictor
                 .lock()
@@ -276,8 +295,18 @@ where
             predictor.observe_base(base);
             let step = predictor.estimate();
             let reverse = matches!(predictor.direction(), DirectionPattern::Reverse);
-            (step, reverse)
+            let confidence = predictor.confidence();
+            let revisions = predictor.revision_count();
+            (step, reverse, confidence, revisions)
         };
+        tracing::debug!(
+            base,
+            direction = predictor_direction_label(reverse_window),
+            step_estimate = ?step_estimate,
+            confidence = learner_confidence,
+            revisions = learner_revisions,
+            "easy-sym learner state"
+        );
         let sequence: Vec<u16> = history.iter().copied().collect();
         // Build the model from a validated batch so a stale/inconsistent
         // observation set never drives a prediction (ported
@@ -351,12 +380,16 @@ where
         } else {
             // Untrained model: fall back to the outward-interleaved base +/-
             // window so a single-point guess still wins immediately (ported
-            // `easy_sym_scan_ports_with_window`).
-            super::common::easy_sym_scan_ports_with_window(
-                base,
-                !reverse_window,
-                self.tuning.easy_sym_scan_window,
-            )
+            // `easy_sym_scan_ports`; the default window is the fused constant).
+            if self.tuning.easy_sym_scan_window == super::common::EASY_SYM_SCAN_WINDOW {
+                super::common::easy_sym_scan_ports(base, !reverse_window)
+            } else {
+                super::common::easy_sym_scan_ports_with_window(
+                    base,
+                    !reverse_window,
+                    self.tuning.easy_sym_scan_window,
+                )
+            }
         }
     }
 

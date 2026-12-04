@@ -317,6 +317,16 @@ impl LearnedPortPredictor {
         self.learner.estimate()
     }
 
+    /// Learner confidence in `[0, 1]` (delegates to [`StepLearner`]).
+    pub fn confidence(&self) -> f64 {
+        self.learner.confidence()
+    }
+
+    /// How many authoritative revisions the learner has absorbed.
+    pub fn revision_count(&self) -> u32 {
+        self.learner.revision_count()
+    }
+
     pub fn direction(&self) -> DirectionPattern {
         self.direction.pattern()
     }
