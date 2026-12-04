@@ -279,13 +279,13 @@ where
             (step, reverse)
         };
         let sequence: Vec<u16> = history.iter().copied().collect();
-        let model = super::port_model::build_model(&sequence, None, 0);
-        if model.kind.is_predictable() {
-            // Admission view: infer the coarse allocation behavior from the
-            // observed sequence so the model and the RFC4787 axis never
-            // disagree (ported P2WLAN `infer_allocation_model` +
-            // `allocation_from_admission`).
-            let observations: Vec<super::port_model::MappingObservation> = sequence
+        // Build the model from a validated batch so a stale/inconsistent
+        // observation set never drives a prediction (ported
+        // `build_model_for_batch` + `model_is_fresh`). The synthesized batch
+        // carries monotonic stamps so freshness always holds for the in-memory
+        // history.
+        let batch = super::port_model::MappingBatch {
+            observations: sequence
                 .iter()
                 .enumerate()
                 .map(|(idx, port)| super::port_model::MappingObservation {
@@ -295,8 +295,24 @@ where
                     sent_at_ms: idx as u64,
                     responded_at_ms: idx as u64 + 1,
                 })
-                .collect();
-            let admission = super::port_model::infer_allocation_model(&observations);
+                .collect(),
+            started_at_ms: 0,
+        };
+        let now_ms = sequence.len() as u64;
+        let model = super::port_model::build_model_for_batch(
+            &batch,
+            super::FRESH_MAPPING_MODEL_MAX_AGE,
+            now_ms,
+        )
+        .unwrap_or_else(|_| super::port_model::build_model(&sequence, None, 0));
+        if model.kind.is_predictable()
+            && super::port_model::model_is_fresh(&model, super::FRESH_MAPPING_MODEL_MAX_AGE, now_ms)
+        {
+            // Admission view: infer the coarse allocation behavior from the
+            // observed sequence so the model and the RFC4787 axis never
+            // disagree (ported P2WLAN `infer_allocation_model` +
+            // `allocation_from_admission`).
+            let admission = super::port_model::infer_allocation_model(&batch.observations);
             let allocation_axis = super::nat_caps::allocation_from_admission(&admission);
             tracing::debug!(
                 model = model.kind.label(),
@@ -320,7 +336,14 @@ where
                 self.tuning.max_predicted_ports,
             )
         } else {
-            Vec::new()
+            // Untrained model: fall back to the outward-interleaved base +/-
+            // window so a single-point guess still wins immediately (ported
+            // `easy_sym_scan_ports_with_window`).
+            super::common::easy_sym_scan_ports_with_window(
+                base,
+                !reverse_window,
+                self.tuning.easy_sym_scan_window,
+            )
         }
     }
 

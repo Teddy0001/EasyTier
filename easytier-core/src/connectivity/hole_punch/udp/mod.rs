@@ -106,3 +106,8 @@ pub use tuning::{
 const fn udp_packet_len(body_len: u16) -> usize {
     crate::packet::UDP_TUNNEL_HEADER_SIZE + body_len as usize
 }
+
+/// Maximum age of a trusted fresh-mapping measurement batch (ported P2WLAN
+/// `FRESH_MAPPING_MODEL_MAX_AGE`).
+pub(crate) const FRESH_MAPPING_MODEL_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_millis(2_500);
