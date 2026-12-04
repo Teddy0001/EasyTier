@@ -69,10 +69,14 @@ pub fn order_and_dedup(mut candidates: Vec<Candidate>, cap: usize) -> Vec<Candid
     candidates.dedup_by(|a, b| a.addr == b.addr);
 
     let mut ordered = candidates;
+    // Most-likely first. Each candidate's own pair priority is computed from
+    // its two local preferences (a deterministic score), so the RFC 8445 rule
+    // drives the order; tie-break by kind preference then address.
     ordered.sort_by(|a, b| {
-        b.kind
-            .local_preference()
-            .cmp(&a.kind.local_preference())
+        let pa = pair_priority(a.kind.local_preference(), a.kind.local_preference());
+        let pb = pair_priority(b.kind.local_preference(), b.kind.local_preference());
+        pb.cmp(&pa)
+            .then_with(|| b.kind.local_preference().cmp(&a.kind.local_preference()))
             .then_with(|| a.addr.to_string().cmp(&b.addr.to_string()))
     });
     ordered.truncate(cap);

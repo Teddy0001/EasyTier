@@ -60,8 +60,8 @@ impl PunchTuning {
         Self {
             hard_sym_socket_count: 84,
             both_easy_sym_socket_count: 25,
-            easy_sym_scan_window: 256,
-            easy_sym_scan_ports_per_tick: 24,
+            easy_sym_scan_window: super::common::EASY_SYM_SCAN_WINDOW,
+            easy_sym_scan_ports_per_tick: super::common::EASY_SYM_SCAN_PORTS_PER_TICK,
             max_predicted_ports: 48,
             max_k1_for_random_hard_sym: 180,
             hard_sym_scan_min: 600,
@@ -163,7 +163,7 @@ pub fn set_global_intensity(intensity: PunchIntensity) {
         PunchIntensity::Balanced => {
             super::punch_listener::DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS
         }
-        PunchIntensity::Aggressive => 8,
+        PunchIntensity::Aggressive => super::punch_listener::MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
     };
     super::punch_listener::set_max_public_listeners(listeners);
 }

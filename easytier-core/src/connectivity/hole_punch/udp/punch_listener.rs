@@ -6,8 +6,10 @@ use quanta::Instant;
 /// Default cap on concurrently held public UDP punch listeners.
 pub const DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS: usize = 4;
 
-/// Historical name kept for callers; the live value is [`max_public_listeners`].
-pub const MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS: usize = DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS;
+/// The widest listener cap any intensity may request (the aggressive budget).
+pub const MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS: usize = 8;
+/// Hard ceiling so a bad config cannot exhaust file descriptors.
+const LISTENER_HARD_CEILING: usize = 64;
 
 static MAX_LISTENERS: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS);
 
@@ -20,7 +22,7 @@ pub fn max_public_listeners() -> usize {
 /// Set the listener cap (clamped to a sane range so a bad config cannot exhaust
 /// file descriptors).
 pub fn set_max_public_listeners(value: usize) {
-    MAX_LISTENERS.store(value.clamp(1, 64), Ordering::Relaxed);
+    MAX_LISTENERS.store(value.clamp(1, LISTENER_HARD_CEILING), Ordering::Relaxed);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

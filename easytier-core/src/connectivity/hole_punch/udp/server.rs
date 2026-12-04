@@ -294,6 +294,9 @@ where
         if round > 2 {
             max_k2 = (max_k2 * 2 / round).max(self.tuning.max_k1_for_random_hard_sym);
         }
+        // Never exceed the OpenP2P-scale handshake budget for one round
+        // (ported `SYMMETRIC_HANDSHAKE_NUM`).
+        max_k2 = max_k2.min(super::openp2p::SYMMETRIC_HANDSHAKE_NUM);
 
         let mut next_port_index = 0;
         for _ in 0..2 {
