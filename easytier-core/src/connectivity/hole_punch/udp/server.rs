@@ -307,6 +307,34 @@ where
             .copied()
             .filter(|port| *port != 0)
             .collect();
+        // Two-phase fixed-step pairing (ported `fixed_step_rendezvous_targets`):
+        // the responder sweeps the requester's advertised window in mirrored
+        // order so the two outward scans cross instead of colliding. The helper
+        // validates the window shape (`local` is only a shape reference); this
+        // responder has no multi-port window of its own, so the requester's
+        // advertised window is used as both the reference and the reordered set.
+        // Applied only to a complete fixed-step window (>= 3 ports); otherwise
+        // the original order is kept.
+        let predicted = if predicted.len() >= 3 {
+            if let Some(ip) = request.public_ips.first() {
+                let window: Vec<SocketAddr> = predicted
+                    .iter()
+                    .map(|port| SocketAddr::V4(SocketAddrV4::new(*ip, *port)))
+                    .collect();
+                super::hard_hard::fixed_step_rendezvous_targets(
+                    &window,
+                    &window,
+                    true,
+                    !request.round.is_multiple_of(2),
+                )
+                .map(|reordered| reordered.iter().map(|addr| addr.port()).collect())
+                .unwrap_or(predicted)
+            } else {
+                predicted
+            }
+        } else {
+            predicted
+        };
         let (ports, budget): (&[u16], usize) = if !predicted.is_empty() {
             (&predicted, predicted.len())
         } else {

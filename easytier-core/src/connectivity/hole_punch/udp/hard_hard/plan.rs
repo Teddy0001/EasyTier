@@ -157,9 +157,8 @@ pub fn fixed_step_rendezvous_order(
 ///
 /// No wire candidate is invented or removed. Returns `None` when either window
 /// is not a complete fixed-step (or circular) sequence, so the caller retains
-/// its old order. Faithful P2WLAN port; the connector currently applies only
-/// `fixed_step_rendezvous_order`, so this window validator has no caller yet.
-#[allow(dead_code)]
+/// its old order. `local` is a shape reference only; the reordered set is
+/// `remote`. Wired by the hard-sym responder sweep.
 pub fn fixed_step_rendezvous_targets(
     local: &[SocketAddr],
     remote: &[SocketAddr],
