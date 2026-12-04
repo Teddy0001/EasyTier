@@ -111,6 +111,7 @@ fn hard_symmetric_request_to_rpc(request: SendPunchPacketHardSym) -> SendPunchPa
         port_index: request.port_index,
         round: request.round,
         start_delay_ms: Some(request.start_delay_ms),
+        predicted_ports: request.predicted_ports.into_iter().map(u32::from).collect(),
     }
 }
 
@@ -455,6 +456,11 @@ fn hard_symmetric_request_from_rpc(
         port_index: input.port_index,
         round: input.round,
         start_delay_ms: input.start_delay_ms.unwrap_or(0),
+        predicted_ports: input
+            .predicted_ports
+            .into_iter()
+            .filter_map(|port| u16::try_from(port).ok())
+            .collect(),
     })
 }
 
@@ -785,6 +791,7 @@ mod tests {
             port_index: 17,
             round: 19,
             start_delay_ms: 250,
+            predicted_ports: vec![40001, 40003, 40005],
         };
 
         let rpc = hard_symmetric_request_to_rpc(request.clone());
@@ -817,6 +824,7 @@ mod tests {
             port_index: 0,
             round: 1,
             start_delay_ms: 0,
+            predicted_ports: Vec::new(),
         });
         rpc.start_delay_ms = None;
         assert_eq!(

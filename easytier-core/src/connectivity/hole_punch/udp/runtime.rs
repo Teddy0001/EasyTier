@@ -121,6 +121,10 @@ pub struct SendPunchPacketHardSym {
     /// Rendezvous lead: both endpoints wait this long before scanning so their
     /// send windows overlap. 0 means start immediately (legacy behavior).
     pub start_delay_ms: u32,
+    /// Optional ranked prediction window (P2WLAN port model). Non-empty means
+    /// the responder scans this exact window (the `Predictable` / fixed-step
+    /// strategy) instead of the blind full-pool sweep.
+    pub predicted_ports: Vec<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

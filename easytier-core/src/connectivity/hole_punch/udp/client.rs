@@ -472,6 +472,7 @@ where
         round: u32,
         port_index: u32,
         start_delay_ms: u32,
+        predicted_ports: Vec<u16>,
     ) -> Option<u32> {
         let req = SendPunchPacketHardSym {
             listener_mapped_addr: remote_mapped_addr,
@@ -480,6 +481,7 @@ where
             round,
             port_index,
             start_delay_ms,
+            predicted_ports,
         };
         tracing::debug!(?req, "send punch packet for hard sym start");
         match signaling.send_punch_packet_hard_sym(dst_peer_id, req).await {
@@ -587,15 +589,23 @@ where
 
         let port_index = *last_port_idx as u32;
         let base_port_for_easy_sym = self.get_base_port_for_easy_sym(my_nat_info).await;
+        // Compute the ranked prediction window once (the predictor advances its
+        // rolling history on each call, so it must not be called twice). It is
+        // shared by the predictable (easy-sym) path and the random (hard-sym)
+        // path, so the peer's server can sweep our exact window either way.
+        let predicted_window: Vec<u16> = if self.punch_predictably.load(Ordering::Relaxed) {
+            base_port_for_easy_sym
+                .map(|base| self.predicted_ports_for_easy_sym(base))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         udp_array.send_with_all(&packet, remote_mapped_addr).await?;
 
-        if self.punch_predictably.load(Ordering::Relaxed)
-            && let Some(base_port_for_easy_sym) = base_port_for_easy_sym
-        {
+        if let Some(base_port_for_easy_sym) = base_port_for_easy_sym {
             // Build the outbound candidate list from the port model (learns the
             // peer's stride/direction/consumption) when trained, else fall back
             // to the fixed window the server would otherwise scan.
-            let predicted_ports = self.predicted_ports_for_easy_sym(base_port_for_easy_sym);
             let signaling = self.signaling.clone();
             let punch_task = AbortOnDropHandle::new(tokio::spawn(
                 Self::remote_send_hole_punch_packet_predictable(
@@ -607,7 +617,7 @@ where
                     public_ips.clone(),
                     tid,
                     self.tuning.easy_sym_scan_window,
-                    predicted_ports,
+                    predicted_window.clone(),
                 ),
             ));
             let ret_socket = self
@@ -632,6 +642,7 @@ where
                 round,
                 port_index,
                 self.tuning.rendezvous_lead_ms,
+                predicted_window,
             )));
         let ret_socket = self
             .check_hole_punch_result(&udp_array, &packet, tid, remote_mapped_addr, &punch_task)

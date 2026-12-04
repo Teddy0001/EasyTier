@@ -236,6 +236,11 @@ message SendPunchPacketHardSymRequest {
   // Rendezvous lead: both sides wait this long before scanning so their send
   // windows overlap. Absent/0 means start immediately (legacy behavior).
   optional uint32 start_delay_ms = 6;
+  // Optional model-predicted candidate ports (P2WLAN port model). When the
+  // requester has a trained prediction it sends the exact ranked window here
+  // (the `Predictable` / fixed-step strategy); an older/missing value falls
+  // back to the blind birthday sweep over the full port pool.
+  repeated uint32 predicted_ports = 7;
 }
 
 message SendPunchPacketHardSymResponse { uint32 next_port_index = 1; }

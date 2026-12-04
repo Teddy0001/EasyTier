@@ -298,15 +298,36 @@ where
         // (ported `SYMMETRIC_HANDSHAKE_NUM`).
         max_k2 = max_k2.min(super::openp2p::SYMMETRIC_HANDSHAKE_NUM);
 
+        // Prefer the requester's ranked prediction window when it advertised
+        // one (P2WLAN `Predictable` / fixed-step two-phase ordering): the
+        // responder sweeps the exact window instead of the blind full pool.
+        let predicted: Vec<u16> = request
+            .predicted_ports
+            .iter()
+            .copied()
+            .filter(|port| *port != 0)
+            .collect();
+        let (ports, budget): (&[u16], usize) = if !predicted.is_empty() {
+            (&predicted, predicted.len())
+        } else {
+            (&self.shuffled_port_vec, max_k2 as usize)
+        };
+        tracing::debug!(
+            predicted = !predicted.is_empty(),
+            window = ports.len(),
+            budget,
+            "hard-sym responder sweep"
+        );
+
         let mut next_port_index = 0;
         for _ in 0..2 {
             next_port_index = send_symmetric_hole_punch_packet(
-                &self.shuffled_port_vec,
+                ports,
                 listener.clone(),
                 request.transaction_id,
                 &request.public_ips,
                 last_port_index,
-                max_k2 as usize,
+                budget,
             )
             .await
             .with_context(|| "failed to send symmetric hole punch packet randomly")?;
