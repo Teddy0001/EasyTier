@@ -339,6 +339,17 @@ where
         round: &mut u32,
         cancellation: &super::hard_hard::SessionCancellation,
     ) -> bool {
+        // The background retry claims at the lowest priority so an on-demand
+        // synchronized punch can always preempt it (ported
+        // `PUNCH_PRIORITY_BACKGROUND`).
+        let probe = super::probe_loop::ProbeLoop::background();
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            retry_after_ms = probe.retry_after().as_millis() as u64,
+            remaining = probe.remaining(),
+            priority = super::dedup::PUNCH_PRIORITY_BACKGROUND,
+            "hard-hard background probe loop"
+        );
         // `run_probe_loop` calls the closure repeatedly until it returns `true`.
         // Keep the mutable cursor in atomics so the closure is `FnMut` and the
         // captured state stays `Sync`.
@@ -931,8 +942,15 @@ where
 
             // Hand off to the ported bounded background retry once the fast
             // rounds are exhausted: a slow, capped re-probe loop (relay keeps
-            // carrying traffic meanwhile) instead of an unbounded spin.
+            // carrying traffic meanwhile) instead of an unbounded spin. The
+            // synchronized attempts above run at the higher priority, so the
+            // background loop can never starve them (ported `PUNCH_PRIORITY_*`).
             if round >= self.tuning.sym_fast_rounds {
+                tracing::debug!(
+                    dst_peer_id = ?task_info.dst_peer_id,
+                    synced_priority = super::dedup::PUNCH_PRIORITY_SYNCHRONIZED,
+                    "hard-hard fast rounds done; entering background retry"
+                );
                 self.run_punch_probe_loop(
                     task_info.dst_peer_id,
                     task_info.my_nat_type,
@@ -1066,6 +1084,10 @@ where
             .into();
         if !my_nat_type.is_sym() {
             data.sym_to_cone_client.clear_udp_array().await;
+            // A non-symmetric classification means our mapping changed (network
+            // change / reconnect); drop the stale cross-round learner so the
+            // predictor does not carry an obsolete stride.
+            data.sym_to_cone_client.reset_predictor();
         }
 
         if my_nat_type.is_open() {

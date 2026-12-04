@@ -431,6 +431,14 @@ where
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        // Reject a token that is not in the reserved Hard↔Hard namespace early
+        // (ported `HardHardCoordination::looks_like`), so an unrelated token is
+        // never fed into the parser.
+        if !crate::connectivity::hole_punch::udp::HardHardCoordination::looks_like(&request.token) {
+            return Ok(ExchangeHardHardPlanResponse {
+                token: String::new(),
+            });
+        }
         let answer = crate::connectivity::hole_punch::udp::hard_hard_respond(
             &request.token,
             local,

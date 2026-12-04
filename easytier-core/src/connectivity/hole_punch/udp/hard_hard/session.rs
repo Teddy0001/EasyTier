@@ -357,10 +357,12 @@ pub fn respond(
 
     match next_stage {
         HardHardV2Stage::Answer => {
-            // The responder advertises its own offer and the agreed strategy.
-            // The transcript digest needs both candidate sets, so it is owned
-            // by the initiator and carried in the READY barrier; here the
-            // digest slot stays zero (a valid placeholder for parse).
+            // The responder advertises its own offer and the agreed strategy
+            // via the ported `as_answer` builder (keeps the field assembly in
+            // one place). The transcript digest needs both candidate sets, so
+            // it is owned by the initiator and carried in the READY barrier;
+            // here the digest slot stays zero (a valid placeholder for parse).
+            answer = answer.as_answer(local_confidence, local_model.clone());
             let strategy =
                 HardHardProbeStrategy::select_with_order(request_local, local, strategy_order);
             if let Some(meta_out) = answer.v2.as_mut() {
