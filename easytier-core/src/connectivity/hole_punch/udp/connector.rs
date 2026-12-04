@@ -942,22 +942,50 @@ where
             ),
             "hard-hard sweep schedule"
         );
-        // Peer-reflexive micro-window: keep the just-observed mapping warm with
-        // a couple of bounded packets before committing to the full sweep
-        // (ported P2WLAN `micro_window`). Targets are capped at
-        // `MICRO_WINDOW_MAX_TARGETS`.
+        // Peer-reflexive micro-window (ported P2WLAN `micro_window`): when a
+        // fresh mapping is observable, fire one early bounded round under the
+        // micro-window shape so a just-opened NAT mapping is used before it
+        // cools, rather than waiting out the first backoff. Targets are capped
+        // at `MICRO_WINDOW_MAX_TARGETS`.
         if let Ok(mapped) = self.stun.get_udp_port_mapping(0).await {
             let warm = super::rendezvous::micro_window_targets([mapped]);
             let window = super::rendezvous::MicroWindow::micro();
-            tracing::debug!(
-                dst_peer_id = ?task_info.dst_peer_id,
-                targets = warm.len(),
-                max_targets = super::rendezvous::MICRO_WINDOW_MAX_TARGETS,
-                open = window.is_open(0),
-                "hard-hard micro-window targets"
-            );
+            if !warm.is_empty() && window.is_open(0) {
+                tracing::debug!(
+                    dst_peer_id = ?task_info.dst_peer_id,
+                    targets = warm.len(),
+                    max_targets = super::rendezvous::MICRO_WINDOW_MAX_TARGETS,
+                    attempts = window.attempts,
+                    "hard-hard micro-window warm-up round"
+                );
+                let deadline = std::time::Duration::from_millis(window.deadline_ms);
+                let ret = self
+                    .run_sym_sweep_round(
+                        task_info.dst_peer_id,
+                        0,
+                        &mut port_idx,
+                        task_info.my_nat_type,
+                        &cancellation,
+                        deadline,
+                        Some(plan_punch_at_ms),
+                    )
+                    .await;
+                let ret = self.map_client_result(task_info.dst_peer_id, ret);
+                if self
+                    .handle_punch_result(ret, Some(&mut backoff), Some(&mut round))
+                    .await
+                {
+                    // Warm-up hit: retire + return.
+                    let mut ledger = self.hard_hard_ledger.lock().await;
+                    let token = self_peer_token(task_info.dst_peer_id);
+                    ledger.retire(&task_info.dst_peer_id.to_string(), &token);
+                    ledger.cleanup(monotonic_now_ms());
+                    drop(ledger);
+                    drop(permit);
+                    return Ok(());
+                }
+            }
         }
-        let _ = (plan_punch_at_ms, c0_window);
 
         loop {
             backoff.sleep_for_next_backoff().await;
@@ -966,9 +994,16 @@ where
                 break;
             }
 
-            // Only the first round is aligned to the agreed start; later rounds
-            // re-sweep after backoff.
-            let punch_at_ms = if round == 0 { agreed_start_at_ms } else { None };
+            // Only the first round is aligned to the shared punch instant; later
+            // rounds re-sweep after backoff. When the handshake agreed a start,
+            // that is the instant; otherwise use the relay-assisted canonical
+            // fallback so the two sides still converge (ported
+            // `relay_assisted_punch_at_ms`).
+            let punch_at_ms = if round == 0 {
+                Some(plan_punch_at_ms)
+            } else {
+                None
+            };
             // First (c0) round uses the bounded micro-window budget; later
             // rounds use the full sweep deadline.
             let round_deadline = if round == 0 {

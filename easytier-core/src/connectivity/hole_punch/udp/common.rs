@@ -114,9 +114,18 @@ impl UdpNatType {
         disable_sym_hole_punching: bool,
     ) -> UdpPunchClientMethod {
         if let Some(caps) = other_caps.filter(|caps| caps.is_observed()) {
-            use super::nat_caps::{FilteringBehavior as F, MappingBehavior as M};
+            use super::nat_caps::{
+                AllocationBehavior as A, FilteringBehavior as F, MappingBehavior as M,
+            };
             if caps.mapping == M::EndpointIndependent && caps.filtering == F::EndpointIndependent {
                 return UdpPunchClientMethod::ConeToCone;
+            }
+            // The peer's observed *allocation* axis refines the coarse
+            // `NatType` label (ported P2WLAN admission view): a high-entropy
+            // allocator cannot be hit by a bounded easy window, so widen to the
+            // birthday sweep even when the label says easy-sym.
+            if caps.allocation == A::Random && other.is_easy_sym() && self.is_sym() {
+                return UdpPunchClientMethod::SymToSym;
             }
         }
         if disable_sym_hole_punching && self.is_sym() {

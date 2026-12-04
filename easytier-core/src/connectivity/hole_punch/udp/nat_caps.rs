@@ -277,7 +277,12 @@ impl NatCapabilities {
             }
         };
 
-        // Allocation: from the port model over the send-ordered mapped ports.
+        // Allocation: from the admission view over the send-ordered mapped
+        // ports. The admission view (`infer_allocation_model` +
+        // `allocation_from_admission`) uses the confidence and distribution
+        // statistics, so a stable/small-window allocator is not mistaken for a
+        // random one. This axis is what gets advertised and feeds
+        // `get_punch_hole_method_with_caps` on the peer side.
         let allocation = if mapping == M::EndpointIndependent {
             if observations.is_no_pat {
                 A::PortPreserving
@@ -285,8 +290,20 @@ impl NatCapabilities {
                 A::Unknown
             }
         } else if observations.has_enough_for_allocation() {
-            let model = super::port_model::build_model(&observations.mapped_ports, None, 0);
-            allocation_from_model(&model.kind)
+            let mapping_observations: Vec<super::port_model::MappingObservation> = observations
+                .mapped_ports
+                .iter()
+                .enumerate()
+                .map(|(idx, port)| super::port_model::MappingObservation {
+                    sequence: idx as u16,
+                    observed_port: *port,
+                    observed_ip: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                    sent_at_ms: idx as u64,
+                    responded_at_ms: idx as u64 + 1,
+                })
+                .collect();
+            let admission = super::port_model::infer_allocation_model(&mapping_observations);
+            allocation_from_admission(&admission)
         } else {
             // Without enough samples, keep the derived allocation as a hint.
             derived_caps.allocation
@@ -373,6 +390,10 @@ impl NatCapabilities {
 }
 
 /// Map a port-model kind to the RFC 4787 allocation axis.
+///
+/// Superseded by [`allocation_from_admission`] over the admission view; kept as
+/// a faithful P2WLAN port for callers that only have a raw model kind.
+#[allow(dead_code)]
 fn allocation_from_model(kind: &super::port_model::PortModelKind) -> AllocationBehavior {
     use super::port_model::PortModelKind as K;
     match kind {
