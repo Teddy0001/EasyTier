@@ -34,6 +34,8 @@
 
 官方 `public.easytier.cn` / `public.easytier.top` 已 **NXDOMAIN**（失效）。
 
+> 注意：以上三台是**不同主体各自搭建**的社区节点，**默认互不互连**。两端连不同节点时能否发现并打洞，取决于它们是否处于同一张连通的覆盖网——实测结论见 `discovery-isolation.md`。
+
 ## 关键结论
 
 - **手机顺序对称（可预测）+ 有公网 IPv6** → 落在 SymToCone 生日攻击射程内。
