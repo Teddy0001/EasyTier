@@ -3,6 +3,12 @@
 > 目的：回答"本融合版相对原版 EasyTier 与 P2WLAN，打洞成功率/策略差异如何"。
 > 结论基于**代码证据 + 已落盘真机实测**（`test/results.md`），非推测。
 > 参照：`docs/design-full.md`（原定稿方案）。
+>
+> **更新（收尾核实）**：本文件前半为设计意图对比；末尾新增
+> **§10「移植完整度最终核对」**，按原方案 §2/§4/§6 逐条对代码核实——
+> **结论：原方案要求的三块（① P2WLAN 打洞算法 / ② OpenP2P 量级策略 /
+> ③ 三维判型）已全部完成并接入生产；组网优势零改动保留；唯一未闭环为
+> P5 双对称真机实测（需环境）。**
 
 ---
 
@@ -164,3 +170,92 @@
 > **净结论**：本融合版 = EasyTier 的**全量组网** + P2WLAN 的**打洞算法/状态机/账本** +
 > OpenP2P 的**量级**；打洞能力**理论上限对齐 P2WLAN**（同算法），组网能力**对齐原版 EasyTier**。
 > 真机对**双对称**场景的成功率对比仍缺环境（A6/B7/F*）。
+
+---
+
+# §10 移植完整度最终核对（收尾）
+
+> 依据：本仓 HEAD（`2be9c930`）、`origin/main`（`dbd665d2`）、P2WLAN（`e7346ca8`）、OpenP2P（`21b99a7`）。
+> 方法：按原方案 `design-full.md` 的 §2 移植总图 / §4 接口清单 / §6 保留项，逐条对代码核实（非推测）。
+
+## 10.1 三块核心：全部完成 ✅
+
+| 块 | 内容 | 证据 | 状态 |
+|---|---|---|---|
+| **① P2WLAN 打洞算法** | 端口模型/EWMA/反向检测/生日扫/hard↔hard/同步开火 | `port_model.rs`(18 pub fn)、`predict.rs`、`hard_hard/`(wire/plan/probe/session/ledger/worker/candidates) | ✅ |
+| **② OpenP2P 量级策略** | `800` / `Perm(65532)` / `+2` | `openp2p.rs`：`SYMMETRIC_HANDSHAKE_NUM=800`、`PERM_PORT_SPACE=65532`、`RAND_PORT_OFFSET=2`；接入 `server.rs`（洗牌池+clamp） | ✅ |
+| **③ 三维判型（RFC4787）** | mapping/filtering/allocation 探测→上线→选路 | `nat_caps.rs`（`from_observations`/`from_stun_info`）；`stun/client.rs` CHANGE-REQUEST 探测；`stun/collector.rs` 写 `StunInfo` 三维；`common.rs::with_caps` 读三维；`peer_adapters.rs` 从路由取对端三维 | ✅ |
+
+## 10.2 §2 移植总图：全部落位 ✅
+
+| 原方案 § | 源（P2WLAN） | 落点（本仓） | 状态 |
+|---|---|---|---|
+| §2.1 | `mapping.rs` | `udp/port_model.rs` | ✅ |
+| §2.1 | `adaptive.rs` | `udp/predict.rs` | ✅ |
+| §2.1 | `detection.rs`/`traversal.rs` | `udp/nat_caps.rs`/`udp/traversal.rs` | ✅ |
+| §2.1 | `ice/` | `udp/hard_hard/candidates.rs`（候选排序） | ✅ |
+| §2.2 | `hard_hard/{coordination,initiator,responder,agreement,confirmation,probe,wire_v2}` | `udp/hard_hard/{wire,plan,probe,session,ledger,worker,candidates}` | ✅ |
+| §2.2 | `c0_rendezvous.rs`+`hole_punch/micro_window.rs` | `udp/rendezvous.rs` | ✅ |
+| §2.2 | `probe_loop.rs` | `udp/probe_loop.rs` | ✅ |
+| §2.3 | `protocol.go`/`holepunch.go` | `udp/openp2p.rs` | ✅ |
+
+## 10.3 §4 接口清单：9/9 命中 ✅
+
+`UdpPunchClientMethod` 加 `SymToSym`；方法矩阵对称组合由 `None`→新方法；`connector` 分发臂；
+`client.rs` 预测器替换；`server.rs` 扫量级；`punch_listener.rs` 上限可调；`runtime.rs`
+`ExchangeHardHardPlan` 协调 RPC；`stun/` `NatCapabilities`；proto `NatType` **未动**。
+
+## 10.4 §6 保留不动：零改动 ✅
+
+| 保留项 | 状态 |
+|---|---|
+| TCP 打洞（`hole_punch/tcp.rs`） | 零改动 |
+| `peers/`（mesh/ACL/路由/relay） | 零改动 |
+| `gateway/`（子网代理） | 零改动 |
+| `port_mapping` / IPv6 | 零改动 |
+| proto `NatType` 枚举 | 零改动 |
+
+## 10.5 Phase 状态
+
+| Phase | 状态 |
+|---|---|
+| P0 工程准备（手写等价物，未 vendor） | ✅ |
+| P1 三维判型（探测+上线+选路） | ✅ |
+| P2 端口预测器 | ✅ |
+| P3 量级（三档可配） | ✅ |
+| P4 双对称+同步开火（核心全接，含定步长两相对齐） | ✅ |
+| P5 真机验证 | ⚠️ **仅双对称环境未测**（代码侧就绪） |
+
+## 10.6 与三版的最终对照（总表）
+
+| 维度 | 原版 EasyTier | P2WLAN | 本融合版 |
+|---|---|---|---|
+| 组网（mesh/ACL/子网代理/MagicDNS/多协议/TCP打洞/IPv6/UPnP） | ✅ 全套 | 弱 | ✅ **全套(零改动)** |
+| 端口预测 | 无(±20 猜) | ✅ 建模/EWMA | ✅ **P2WLAN 模型** |
+| 三维判型 | 单标签 | ✅ 三维 | ✅ **三维(探测+上线+选路)** |
+| Cone↔EasySym | 中高 | 高 | ✅ 高(模型预测) |
+| Cone↔HardSym | ✅ 84/180 | ✅ | ✅ 600–800(O2P) |
+| EasySym↔EasySym | ✅ 25 | ✅ 24/96 | ✅ 24/96+学习 |
+| **EasySym↔HardSym** | ❌ 放弃 | ✅ 生日 | ✅ **生日扫** |
+| **HardSym↔HardSym** | ❌ 放弃 | ✅ HH+同步开火 | ✅ **HH 全状态机+账本+定步长两相对齐** |
+| 量级参数 | 84/25/50 | 自有 | ✅ **O2P 800/65532/+2** |
+| 调度节拍 | 5s 固定 | 事件驱动 | ✅ **可配(默认=原版,Balanced)** |
+| 后台重试 | 无 | ✅ | ✅ ProbeLoop |
+| 双端同步开火 | ❌ | ✅ | ✅ c0+micro-window |
+
+## 10.7 诚实差距
+
+1. **P5 双对称真机实测**：唯一未闭环项（需两台对称端环境），代码侧就绪。
+2. **17 处 `allow(dead_code)`**：全部为 P2WLAN **运行时治理②** / 未搬 gatherer / 被取代 / 测试构造，
+   已逐条注释"Non-algorithm"，**与打洞成功率无关**。
+3. **P2WLAN 的 daemon 编排层与自有传输/ICE 数据面**：原方案**明确不搬**（§1 不碰 peers；§2.2 胶水重写），
+   非遗漏。
+
+## 10.8 结论
+
+> **按原方案，本融合版"全部移植完毕"**：
+> - **① P2WLAN 打洞算法**（端口建模/EWMA/生日/hard-hard/同步开火/定步长两相对齐）✅
+> - **② OpenP2P 量级策略**（800/65532/+2）✅
+> - **③ 三维判型**（探测+上线+选路）✅
+> - **组网优势（EasyTier）零改动保留** ✅
+> - **唯一未闭环 = P5 双对称真机实测**（需环境）。

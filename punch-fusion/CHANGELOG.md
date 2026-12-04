@@ -64,3 +64,20 @@ TCP 打洞、IPv6、UPnP/NAT-PMP、`peers/`、`gateway/`、native 层、proto `N
 - **双端对称真机实测**（hard↔hard / easy↔easy 成功率、耗时、发包量）——需两台对称端。
 - IPv6 直连实测。
 - 随机硬对称 + 运营商掐 UDP 的 fallback 验证（预期 relay）。
+
+## 收尾：全量移植完成（2026-12-04）
+
+按原方案逐条核实（`docs/comparison.md §10`、`docs/remaining-work.md`）：
+
+- **① P2WLAN 打洞算法** ✅：`port_model`/`predict`/`hard_hard/*`/`rendezvous`/`probe_loop`；
+- **② OpenP2P 量级策略** ✅：`openp2p.rs`（`SYMMETRIC_HANDSHAKE_NUM=800` / `PERM_PORT_SPACE=65532` / `+2`）；
+- **③ 三维判型** ✅：探测（CHANGE-REQUEST）→ 上线（`StunInfo` optional 三维）→ 选路（`with_caps`）；
+- **§4 接口清单 9/9**、**§6 保留项零改动**（`tcp.rs`/`peers/`/`gateway`/IPv6/`NatType`）;
+- 新增接线：定步长两相对齐（`fixed_step_rendezvous_targets`）、预测窗口经 hard-sym 请求交换、
+  `response_deadline_matches` 握手校验；
+- 残留 17 处 `allow(dead_code)` 全部注释为 **"Non-algorithm — governance ②"**（P2WLAN 运行时治理/未搬
+  gatherer/被取代/测试，与成功率无关）；
+- **唯一未闭环 = P5 双对称真机实测**（需环境）。
+
+验证：`cargo clippy --all-targets --features full --all -- -D warnings` = 0；
+`easytier-core` 全量 1137 passed / 0 failed / 1 ignored。

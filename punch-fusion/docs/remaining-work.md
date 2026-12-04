@@ -3,6 +3,20 @@
 > 本文件把「原定稿方案」逐条对照当前实现，列出**未完成项**，并作为收尾的执行清单。
 > 参照原方案：`docs/design-full.md`（原稿 `/home/zxf/.opencode/plan/2026-12-02-easytier-p2wlan-punch-fusion.md`）。
 
+## 最终核对（2026-12-04）：全部移植完毕
+
+按原方案 §2 移植总图 / §4 接口清单 / §6 保留项**逐条对代码核实**（详见
+`docs/comparison.md §10`）：
+
+- **① P2WLAN 打洞算法**：✅ 完成（`port_model`/`predict`/`hard_hard/*`/`rendezvous`）；
+- **② OpenP2P 量级策略**：✅ 完成（`openp2p.rs`：800 / 65532 / +2，已接入 `server.rs`）；
+- **③ 三维判型（RFC4787）**：✅ 完成（探测 CHANGE-REQUEST → 上线 `StunInfo` → 入选路）；
+- **§2 移植总图**：✅ 全部落位；**§4 接口清单**：✅ 9/9；**§6 保留不动**：✅ 零改动
+  （`tcp.rs`/`peers/`/`gateway/`/`port_mapping`/IPv6/proto `NatType`）。
+- **唯一未闭环**：**P5 双对称真机实测**（需环境；代码侧就绪）。
+- **残留 17 处 `allow(dead_code)`**：全部为 P2WLAN 运行时治理② / 未搬 gatherer / 被取代 / 测试构造，
+  已逐条注释"Non-algorithm — governance ②"，**与打洞成功率无关**。
+
 ## 全接完成（2026-12-04）
 
 **WS1–WS11 全部落地**，P2WLAN 移植的策略**逐项接进生产路径**（不再有"已移植未接线"）：
