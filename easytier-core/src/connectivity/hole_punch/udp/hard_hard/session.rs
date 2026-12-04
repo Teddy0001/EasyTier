@@ -90,6 +90,7 @@ pub struct HardHardInitiator {
 impl HardHardInitiator {
     /// Build the initiator's offer from its own observed axes and advertised
     /// candidates.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         dst_peer_id: crate::config::PeerId,
         token: String,
@@ -252,18 +253,18 @@ impl HardHardInitiator {
                 let raw = transport.exchange(self.dst_peer_id, encoded.clone()).await;
                 match raw {
                     Some(raw) => {
-                        if let Some(parsed) = HardHardCoordination::parse(&raw) {
-                            if matches!(parsed.role, HardHardRole::Responder) {
-                                *captured
-                                    .lock()
-                                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                                    Ok(HandshakeToken {
-                                        raw,
-                                        coordination: parsed,
-                                    });
-                                delivered.store(true, std::sync::atomic::Ordering::Release);
-                                return true;
-                            }
+                        if let Some(parsed) = HardHardCoordination::parse(&raw)
+                            && matches!(parsed.role, HardHardRole::Responder)
+                        {
+                            *captured
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                Ok(HandshakeToken {
+                                    raw,
+                                    coordination: parsed,
+                                });
+                            delivered.store(true, std::sync::atomic::Ordering::Release);
+                            return true;
                         }
                         false
                     }
@@ -313,6 +314,10 @@ pub fn respond(
     now_ms: u64,
     candidates: &[SocketAddr],
 ) -> Option<String> {
+    // The responder currently derives its answer purely from the incoming
+    // token + local offer; `now_ms`/`candidates` are carried for the fuller
+    // candidate-bound responder wired by WS6 (kept in the API to avoid churn).
+    let _ = (now_ms, candidates);
     let request = HardHardCoordination::parse(incoming)?;
     let meta = request.v2.as_ref()?;
     let next_stage = match meta.stage {
@@ -368,10 +373,7 @@ pub fn respond(
                 meta_out.agreement = meta.agreement;
             }
         }
-        HardHardV2Stage::Offer
-        | HardHardV2Stage::Answer
-        | HardHardV2Stage::Ready
-        | HardHardV2Stage::Sync => return None,
+        HardHardV2Stage::Offer | HardHardV2Stage::Ready | HardHardV2Stage::Sync => return None,
     }
     Some(answer.encode())
 }

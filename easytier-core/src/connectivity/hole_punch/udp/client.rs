@@ -294,6 +294,7 @@ where
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn remote_send_hole_punch_packet_predictable(
         signaling: Arc<S>,
         dst_peer_id: PeerId,
@@ -322,6 +323,7 @@ where
         tracing::debug!(?ret, "send punch packet for easy sym return");
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn remote_send_hole_punch_packet_random(
         signaling: Arc<S>,
         dst_peer_id: PeerId,
@@ -448,18 +450,19 @@ where
         let base_port_for_easy_sym = self.get_base_port_for_easy_sym(my_nat_info).await;
         udp_array.send_with_all(&packet, remote_mapped_addr).await?;
 
-        if self.punch_predictably.load(Ordering::Relaxed) && base_port_for_easy_sym.is_some() {
+        if self.punch_predictably.load(Ordering::Relaxed)
+            && let Some(base_port_for_easy_sym) = base_port_for_easy_sym
+        {
             // Build the outbound candidate list from the port model (learns the
             // peer's stride/direction/consumption) when trained, else fall back
             // to the fixed window the server would otherwise scan.
-            let predicted_ports =
-                self.predicted_ports_for_easy_sym(base_port_for_easy_sym.expect("checked above"));
+            let predicted_ports = self.predicted_ports_for_easy_sym(base_port_for_easy_sym);
             let signaling = self.signaling.clone();
             let punch_task = AbortOnDropHandle::new(tokio::spawn(
                 Self::remote_send_hole_punch_packet_predictable(
                     signaling,
                     dst_peer_id,
-                    base_port_for_easy_sym,
+                    Some(base_port_for_easy_sym),
                     my_nat_info,
                     remote_mapped_addr,
                     public_ips.clone(),

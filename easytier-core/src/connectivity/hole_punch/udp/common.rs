@@ -164,9 +164,7 @@ impl UdpNatType {
                 UdpPunchClientMethod::SymToCone
             }
         } else if self.is_hard_sym() {
-            if other.is_hard_sym() {
-                UdpPunchClientMethod::SymToSym
-            } else if other.is_easy_sym() {
+            if other.is_hard_sym() || other.is_easy_sym() {
                 UdpPunchClientMethod::SymToSym
             } else {
                 UdpPunchClientMethod::SymToCone

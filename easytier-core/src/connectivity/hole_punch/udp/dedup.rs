@@ -373,10 +373,10 @@ impl PunchAttemptDeduplicator {
 
     fn mark_first_send_started(&self, peer_id: &str, session_id: u64, now_ms: u64) -> u64 {
         let mut state = self.lock();
-        if let Some(active) = state.active.get_mut(peer_id) {
-            if active.session_id == session_id {
-                return *active.first_send_started_at_ms.get_or_insert(now_ms);
-            }
+        if let Some(active) = state.active.get_mut(peer_id)
+            && active.session_id == session_id
+        {
+            return *active.first_send_started_at_ms.get_or_insert(now_ms);
         }
         now_ms
     }
@@ -456,10 +456,8 @@ impl PunchAttemptDeduplicator {
             .active
             .get(peer_id)
             .is_some_and(|active| active.peer_session_generation <= peer_session_generation);
-        if should_remove {
-            if let Some(active) = state.active.remove(peer_id) {
-                active.cancellation.cancel();
-            }
+        if should_remove && let Some(active) = state.active.remove(peer_id) {
+            active.cancellation.cancel();
         }
     }
 }

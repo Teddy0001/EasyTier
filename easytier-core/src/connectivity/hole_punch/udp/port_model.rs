@@ -369,31 +369,32 @@ pub fn build_model(
         };
     }
 
-    if let Some(step) = dominant_step(&deltas) {
-        if step != 0 && other_deltas_are_multiples(&deltas, step) {
-            // Every delta must share the dominant step's direction. A shared
-            // CGNAT can interleave other flows; same-direction jumps are still
-            // predictable, a mixed-direction sequence is not.
-            let same_direction = deltas
-                .iter()
-                .all(|delta| *delta == 0 || delta.signum() == step.signum());
-            if same_direction {
-                let mut majority = 0usize;
-                for delta in &deltas {
-                    if *delta == step {
-                        majority += 1;
-                    }
+    if let Some(step) = dominant_step(&deltas)
+        && step != 0
+        && other_deltas_are_multiples(&deltas, step)
+    {
+        // Every delta must share the dominant step's direction. A shared
+        // CGNAT can interleave other flows; same-direction jumps are still
+        // predictable, a mixed-direction sequence is not.
+        let noisy_same_direction = deltas
+            .iter()
+            .all(|delta| *delta == 0 || delta.signum() == step.signum());
+        if noisy_same_direction {
+            let mut majority = 0usize;
+            for delta in &deltas {
+                if *delta == step {
+                    majority += 1;
                 }
-                if majority * 2 >= deltas.len() {
-                    return PortModel {
-                        kind: PortModelKind::NoisyLinear { step },
-                        confidence: 75,
-                        public_ip,
-                        sequence: sequence.to_vec(),
-                        deltas,
-                        sampled_at_ms,
-                    };
-                }
+            }
+            if majority * 2 >= deltas.len() {
+                return PortModel {
+                    kind: PortModelKind::NoisyLinear { step },
+                    confidence: 75,
+                    public_ip,
+                    sequence: sequence.to_vec(),
+                    deltas,
+                    sampled_at_ms,
+                };
             }
         }
     }
@@ -682,16 +683,15 @@ pub fn predict_ports_with_learning(
                 result.push(*candidate);
             }
         }
-        if result.len() < budget {
-            if let Some(mut candidate) =
+        if result.len() < budget
+            && let Some(mut candidate) =
                 alternative.find(|candidate| !seen.contains(&candidate.port))
-            {
-                seen.insert(candidate.port);
-                candidate.reason = PredictionReason::LearnedSuccessor {
-                    distance: candidate.rank,
-                };
-                result.push(candidate);
-            }
+        {
+            seen.insert(candidate.port);
+            candidate.reason = PredictionReason::LearnedSuccessor {
+                distance: candidate.rank,
+            };
+            result.push(candidate);
         }
     }
     for (rank, candidate) in result.iter_mut().enumerate() {

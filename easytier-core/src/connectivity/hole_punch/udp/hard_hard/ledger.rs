@@ -325,6 +325,7 @@ impl HardHardLedger {
 
     /// The four-fence admission used before a synchronized send: plan matches,
     /// peer session matches, not already direct, and the punch window is usable.
+    #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &self,
         peer_id: &str,
