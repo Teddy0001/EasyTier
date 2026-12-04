@@ -18,6 +18,9 @@ use std::net::{IpAddr, SocketAddr};
 /// Only `ServerReflexive` is produced by the current connector; the other
 /// kinds are kept so the priority rule is a faithful port of P2WLAN's
 /// `ice/gather` and can be exercised by a future host/relay gatherer.
+///
+/// Non-algorithm: the extra variants need an unported gatherer (governance/②
+/// layer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[allow(dead_code)]
 pub enum CandidateKind {

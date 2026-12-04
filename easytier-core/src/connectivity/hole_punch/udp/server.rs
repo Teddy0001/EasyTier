@@ -41,6 +41,8 @@ const PREPARED_CONE_PUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct SelectedUdpPunchListener<S> {
     /// Kept for listener-selection side effects and tests; production callers
     /// only consume `mapped_addr`.
+    ///
+    /// Non-algorithm: diagnostic/selection field (governance/② layer).
     #[allow(dead_code)]
     pub socket: Arc<S>,
     pub mapped_addr: SocketAddr,

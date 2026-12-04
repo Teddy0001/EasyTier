@@ -393,6 +393,8 @@ impl NatCapabilities {
 ///
 /// Superseded by [`allocation_from_admission`] over the admission view; kept as
 /// a faithful P2WLAN port for callers that only have a raw model kind.
+///
+/// Non-algorithm: superseded helper (no production caller in P2WLAN either).
 #[allow(dead_code)]
 fn allocation_from_model(kind: &super::port_model::PortModelKind) -> AllocationBehavior {
     use super::port_model::PortModelKind as K;

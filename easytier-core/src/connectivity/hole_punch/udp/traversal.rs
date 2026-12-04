@@ -14,6 +14,9 @@
 use super::nat_caps::{AllocationBehavior, FilteringBehavior, MappingBehavior, NatCapabilities};
 
 /// Operational network hint (never NAT truth).
+///
+/// Non-algorithm: only `Ethernet` is set by the connector; the other variants
+/// need a network-type probe (an unported P2WLAN gatherer). Governance/② layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[allow(dead_code)]
 pub enum NetworkHint {

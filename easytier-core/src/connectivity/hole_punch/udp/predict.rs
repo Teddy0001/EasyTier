@@ -139,6 +139,9 @@ impl StepLearner {
     ///
     /// Faithful P2WLAN port; exercised by the learner goldens and reached in
     /// production via [`LearnedPortPredictor::observe_advertised_step`].
+    ///
+    /// Non-algorithm: P2WLAN never calls this in production (peer numeric
+    /// stride is not on the wire). Governance/② layer.
     #[allow(dead_code)]
     pub fn observe_advertised(&mut self, step: i16) {
         if step == 0 {
@@ -315,6 +318,8 @@ impl LearnedPortPredictor {
     /// Candidate ports around `base`, most-likely first.
     ///
     /// Wired through [`LearnedPortPredictor`]; kept public as a faithful port.
+    ///
+    /// Non-algorithm: P2WLAN never calls this in production. Governance/② layer.
     #[allow(dead_code)]
     pub fn observe_advertised_step(&mut self, step: i16) {
         self.learner.observe_advertised(step);
@@ -422,6 +427,8 @@ impl ModeledPortPredictor {
 
     /// Clear the modelled history and the learner (network change / reconnect).
     /// Reached via the connector's reset hook.
+    ///
+    /// Non-algorithm: network-change lifecycle reset (governance/② layer).
     #[allow(dead_code)]
     pub fn reset(&mut self) {
         self.bases.clear();

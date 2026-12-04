@@ -158,12 +158,18 @@ pub struct HardHardSessionRecord {
     /// Socket indices the plan requested. Faithful P2WLAN field; the connector
     /// currently allocates its socket array per trial, so this is recorded but
     /// not yet read back.
+    ///
+    /// Non-algorithm: recorded-not-read session-bookkeeping field (governance/②
+    /// layer).
     #[allow(dead_code)]
     pub requested_socket_indices: Vec<usize>,
     pub requested_socket_count: usize,
     pub prediction_window: Vec<SocketAddr>,
     /// The peer's advertised prediction window. Faithful P2WLAN field; not yet
     /// consumed by the connector, which uses the local prediction window.
+    ///
+    /// Non-algorithm: recorded-not-read session-bookkeeping field (governance/②
+    /// layer).
     #[allow(dead_code)]
     pub remote_prediction: Vec<SocketAddr>,
     pub fresh_socket: HardHardFreshSocketIdentity,
@@ -271,6 +277,9 @@ pub enum ClaimFailure {
     PunchWindowBeyondLifetime,
     /// The session could not reserve its generation quota. Faithful P2WLAN
     /// variant; the connector maps it via `ClaimFailure::label` when reported.
+    ///
+    /// Non-algorithm: reached only under P2WLAN's generation-quota governance
+    /// (② layer); our recovery epoch path never yields it.
     #[allow(dead_code)]
     GenerationQuotaUnavailable,
     ClaimUnavailable,

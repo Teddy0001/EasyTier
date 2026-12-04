@@ -220,6 +220,9 @@ where
 {
     /// Convenience constructor using the process-wide tuning. The connector
     /// builds via [`with_tuning`]; kept for callers/tests that want the default.
+    ///
+    /// Non-algorithm: test/convenience constructor (P2WLAN governance/② layer),
+    /// not a punch-strategy algorithm.
     #[allow(dead_code)]
     pub fn new(runtime: Arc<R>, signaling: Arc<S>, stun: Arc<dyn StunInfoProvider>) -> Self {
         Self::with_tuning(runtime, signaling, stun, super::tuning::global_tuning())
@@ -261,6 +264,10 @@ where
     /// Train the learner with an authoritative stride the peer advertised
     /// (from its modeled allocation). Wired at the wire boundary and exercised
     /// by the predictor goldens.
+    ///
+    /// Non-algorithm: P2WLAN never calls this in production either (the peer's
+    /// numeric stride is not carried on the wire); our own learner already
+    /// derives the stride from the peer's base sequence. Governance/② layer.
     #[allow(dead_code)]
     pub fn observe_advertised_step(&self, step: i16) {
         self.predictor
@@ -682,6 +689,9 @@ where
 {
     /// Convenience constructor using the process-wide tuning. The connector
     /// builds via [`with_tuning`]; kept for callers/tests that want the default.
+    ///
+    /// Non-algorithm: test/convenience constructor (P2WLAN governance/② layer),
+    /// not a punch-strategy algorithm.
     #[allow(dead_code)]
     pub fn new(runtime: Arc<R>, signaling: Arc<S>, stun: Arc<dyn StunInfoProvider>) -> Self {
         Self::with_tuning(runtime, signaling, stun, super::tuning::global_tuning())

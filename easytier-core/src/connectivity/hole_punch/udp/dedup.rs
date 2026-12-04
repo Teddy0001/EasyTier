@@ -347,6 +347,9 @@ impl PunchAttemptDeduplicator {
     /// The connector claims through [`claim_with_rendezvous`], which returns the
     /// deferred reason; this variant is kept as a faithful port for callers that
     /// do not need it.
+    ///
+    /// Non-algorithm: the connector uses `claim_with_rendezvous`; this sibling
+    /// overload is governance/② layer.
     #[allow(dead_code)]
     #[allow(clippy::too_many_arguments)]
     pub fn claim(
@@ -422,6 +425,8 @@ impl PunchAttemptDeduplicator {
     ///
     /// The connector relies on the permit's `Drop` for owner release, so this
     /// explicit wait has no caller yet; kept as a faithful port.
+    ///
+    /// Non-algorithm: P2WLAN session-lifecycle governance (② layer).
     #[allow(dead_code)]
     pub async fn wait_for_cancelled_owner_release(
         &self,
@@ -449,6 +454,8 @@ impl PunchAttemptDeduplicator {
     ///
     /// The connector cancels via the claimed permit; this direct cancel is a
     /// faithful port for a caller that owns no permit.
+    ///
+    /// Non-algorithm: P2WLAN session-lifecycle governance (② layer).
     #[allow(dead_code)]
     pub fn cancel(&self, peer_id: &str) {
         let mut state = self.lock();
@@ -461,6 +468,9 @@ impl PunchAttemptDeduplicator {
     ///
     /// Faithful port; the connector retires through the claimed permit, so this
     /// direct lifecycle retire has no caller yet.
+    ///
+    /// Non-algorithm: needs a peer-session generation stream (EasyTier has
+    /// none); P2WLAN session-lifecycle governance (② layer).
     #[allow(dead_code)]
     pub fn retire_peer_session(&self, peer_id: &str, peer_session_generation: u64) {
         let mut state = self.lock();
