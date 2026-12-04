@@ -155,9 +155,16 @@ pub struct HardHardSessionRecord {
     pub generated_candidate_count: usize,
     pub signaled_candidate_count: usize,
     pub birthday: bool,
+    /// Socket indices the plan requested. Faithful P2WLAN field; the connector
+    /// currently allocates its socket array per trial, so this is recorded but
+    /// not yet read back.
+    #[allow(dead_code)]
     pub requested_socket_indices: Vec<usize>,
     pub requested_socket_count: usize,
     pub prediction_window: Vec<SocketAddr>,
+    /// The peer's advertised prediction window. Faithful P2WLAN field; not yet
+    /// consumed by the connector, which uses the local prediction window.
+    #[allow(dead_code)]
     pub remote_prediction: Vec<SocketAddr>,
     pub fresh_socket: HardHardFreshSocketIdentity,
     pub punch_at_ms: u64,
@@ -262,6 +269,9 @@ pub enum ClaimFailure {
     PlanUnavailable,
     PunchWindowTooSoon,
     PunchWindowBeyondLifetime,
+    /// The session could not reserve its generation quota. Faithful P2WLAN
+    /// variant; the connector maps it via `ClaimFailure::label` when reported.
+    #[allow(dead_code)]
     GenerationQuotaUnavailable,
     ClaimUnavailable,
 }

@@ -60,6 +60,11 @@ pub fn punch_window_is_usable(now_ms: u64, punch_at_ms: u64) -> bool {
 }
 
 /// Whether a received deadline is within tolerance of the expected one.
+///
+/// Kept as a faithful port; the connector currently binds the start exactly
+/// (see the READY/SYNC digest check), so this tolerance helper has no caller
+/// yet.
+#[allow(dead_code)]
 pub fn response_deadline_matches(expected_ms: u64, received_ms: u64) -> bool {
     expected_ms.abs_diff(received_ms) <= HARD_HARD_RESPONSE_DEADLINE_TOLERANCE.as_millis() as u64
 }
@@ -152,7 +157,9 @@ pub fn fixed_step_rendezvous_order(
 ///
 /// No wire candidate is invented or removed. Returns `None` when either window
 /// is not a complete fixed-step (or circular) sequence, so the caller retains
-/// its old order.
+/// its old order. Faithful P2WLAN port; the connector currently applies only
+/// `fixed_step_rendezvous_order`, so this window validator has no caller yet.
+#[allow(dead_code)]
 pub fn fixed_step_rendezvous_targets(
     local: &[SocketAddr],
     remote: &[SocketAddr],

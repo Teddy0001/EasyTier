@@ -343,6 +343,11 @@ impl PunchAttemptDeduplicator {
     }
 
     /// Convenience: claim and drop the deferred reason, returning the permit.
+    ///
+    /// The connector claims through [`claim_with_rendezvous`], which returns the
+    /// deferred reason; this variant is kept as a faithful port for callers that
+    /// do not need it.
+    #[allow(dead_code)]
     #[allow(clippy::too_many_arguments)]
     pub fn claim(
         &self,
@@ -414,6 +419,10 @@ impl PunchAttemptDeduplicator {
     }
 
     /// Observe the exact cancelled owner until its last reference is released.
+    ///
+    /// The connector relies on the permit's `Drop` for owner release, so this
+    /// explicit wait has no caller yet; kept as a faithful port.
+    #[allow(dead_code)]
     pub async fn wait_for_cancelled_owner_release(
         &self,
         peer_id: &str,
@@ -437,6 +446,10 @@ impl PunchAttemptDeduplicator {
     }
 
     /// Cancel the current owner without retiring its peer lifecycle.
+    ///
+    /// The connector cancels via the claimed permit; this direct cancel is a
+    /// faithful port for a caller that owns no permit.
+    #[allow(dead_code)]
     pub fn cancel(&self, peer_id: &str) {
         let mut state = self.lock();
         if let Some(active) = state.active.remove(peer_id) {
@@ -445,6 +458,10 @@ impl PunchAttemptDeduplicator {
     }
 
     /// Retire one exact peer lifecycle (a real cancel-before-claim barrier).
+    ///
+    /// Faithful port; the connector retires through the claimed permit, so this
+    /// direct lifecycle retire has no caller yet.
+    #[allow(dead_code)]
     pub fn retire_peer_session(&self, peer_id: &str, peer_session_generation: u64) {
         let mut state = self.lock();
         state

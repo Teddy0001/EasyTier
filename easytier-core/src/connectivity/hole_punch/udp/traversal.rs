@@ -15,6 +15,7 @@ use super::nat_caps::{AllocationBehavior, FilteringBehavior, MappingBehavior, Na
 
 /// Operational network hint (never NAT truth).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(dead_code)]
 pub enum NetworkHint {
     #[default]
     Unknown,

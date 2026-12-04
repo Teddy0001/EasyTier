@@ -218,6 +218,9 @@ where
     R: UdpHolePunchRuntime,
     S: UdpHolePunchSignaling + 'static,
 {
+    /// Convenience constructor using the process-wide tuning. The connector
+    /// builds via [`with_tuning`]; kept for callers/tests that want the default.
+    #[allow(dead_code)]
     pub fn new(runtime: Arc<R>, signaling: Arc<S>, stun: Arc<dyn StunInfoProvider>) -> Self {
         Self::with_tuning(runtime, signaling, stun, super::tuning::global_tuning())
     }
@@ -256,8 +259,9 @@ where
     }
 
     /// Train the learner with an authoritative stride the peer advertised
-    /// (from its modeled allocation). Exposed for the caller that has the peer
-    /// model in hand.
+    /// (from its modeled allocation). Wired at the wire boundary and exercised
+    /// by the predictor goldens.
+    #[allow(dead_code)]
     pub fn observe_advertised_step(&self, step: i16) {
         self.predictor
             .lock()
@@ -665,6 +669,9 @@ where
     R: UdpHolePunchRuntime,
     S: UdpHolePunchSignaling + 'static,
 {
+    /// Convenience constructor using the process-wide tuning. The connector
+    /// builds via [`with_tuning`]; kept for callers/tests that want the default.
+    #[allow(dead_code)]
     pub fn new(runtime: Arc<R>, signaling: Arc<S>, stun: Arc<dyn StunInfoProvider>) -> Self {
         Self::with_tuning(runtime, signaling, stun, super::tuning::global_tuning())
     }

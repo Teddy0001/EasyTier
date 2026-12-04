@@ -59,6 +59,10 @@ impl StunInfoProvider for MockStunInfoCollector {
             min_port: 100,
             max_port: 200,
             public_ip: vec!["127.0.0.1".to_owned(), "::1".to_owned()],
+            udp_nat_caps_confidence: None,
+            udp_mapping_behavior: None,
+            udp_filtering_behavior: None,
+            udp_allocation_behavior: None,
         }
     }
 

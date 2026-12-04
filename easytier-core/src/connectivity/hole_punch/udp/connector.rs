@@ -1202,6 +1202,7 @@ where
                 relay_available: true,
                 remote_profile_fresh: item.dst_nat_caps.is_some(),
                 bounded_birthday_allowed: true,
+                network_hint: super::NetworkHint::Ethernet,
                 ..Default::default()
             },
         );
@@ -1212,6 +1213,11 @@ where
             peer = %peer_caps.label(),
             peer_observed = item.dst_nat_caps.is_some(),
             planned = plan.strategy.label(),
+            network_hint = item
+                .dst_nat_caps
+                .as_ref()
+                .map(|_| super::NetworkHint::Ethernet.label())
+                .unwrap_or("unknown"),
             planned_capability = ?plan.capability,
             plan_reason = plan.reason_code,
             "udp punch capabilities"

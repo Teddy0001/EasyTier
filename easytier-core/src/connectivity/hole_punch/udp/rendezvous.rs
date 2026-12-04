@@ -19,10 +19,6 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-pub use super::hard_hard::plan::{
-    bounded_prediction_window, fixed_step_rendezvous_order, fixed_step_rendezvous_targets,
-};
-
 /// Wall-clock lead subtracted from a shared `punch_at_ms` so the packet reaches
 /// the peer's NAT filtering table at the intended instant.
 pub const RELAY_ASSISTED_PUNCH_LEAD: Duration = Duration::from_millis(250);

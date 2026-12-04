@@ -69,10 +69,9 @@ pub(crate) use probe_loop::{
     DEFAULT_PROBE_ATTEMPTS, DEFAULT_PROBE_INTERVAL, ProbeLoop, run_probe_loop,
 };
 pub(crate) use punch_listener::{
-    DEFAULT_MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS, MAX_PUBLIC_UDP_HOLE_PUNCH_LISTENERS,
     ReusableUdpPunchListener, can_reuse_port_mapping_listener, can_reuse_public_listener,
     max_public_listeners, select_reusable_port_mapping_listener_idx,
-    select_reusable_public_listener_idx, set_max_public_listeners, should_create_public_listener,
+    select_reusable_public_listener_idx, should_create_public_listener,
     should_retry_public_listener_selection,
 };
 #[allow(unused_imports)]
@@ -99,9 +98,7 @@ pub(crate) use traversal::{
     NetworkHint, TraversalCapability, TraversalContext, TraversalFallback, TraversalPlan,
     TraversalStrategy, plan_traversal,
 };
-pub use tuning::{
-    PunchIntensity, PunchTuning, global_intensity, global_tuning, set_global_intensity,
-};
+pub use tuning::{PunchIntensity, PunchTuning, set_global_intensity};
 
 const fn udp_packet_len(body_len: u16) -> usize {
     crate::packet::UDP_TUNNEL_HEADER_SIZE + body_len as usize

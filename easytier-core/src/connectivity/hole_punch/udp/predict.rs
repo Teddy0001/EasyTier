@@ -136,6 +136,10 @@ impl StepLearner {
     }
 
     /// Fold one signed advertised stride.
+    ///
+    /// Faithful P2WLAN port; exercised by the learner goldens and reached in
+    /// production via [`LearnedPortPredictor::observe_advertised_step`].
+    #[allow(dead_code)]
     pub fn observe_advertised(&mut self, step: i16) {
         if step == 0 {
             return;
@@ -308,7 +312,10 @@ impl LearnedPortPredictor {
         self.direction.observe_port(base);
     }
 
-    /// Observe an authoritative stride the peer advertised (e.g. from a model).
+    /// Candidate ports around `base`, most-likely first.
+    ///
+    /// Wired through [`LearnedPortPredictor`]; kept public as a faithful port.
+    #[allow(dead_code)]
     pub fn observe_advertised_step(&mut self, step: i16) {
         self.learner.observe_advertised(step);
     }
@@ -413,6 +420,9 @@ impl ModeledPortPredictor {
         }
     }
 
+    /// Clear the modelled history and the learner (network change / reconnect).
+    /// Reached via the connector's reset hook.
+    #[allow(dead_code)]
     pub fn reset(&mut self) {
         self.bases.clear();
         self.learner.reset();

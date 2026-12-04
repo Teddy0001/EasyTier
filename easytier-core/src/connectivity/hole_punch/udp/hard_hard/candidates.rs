@@ -14,7 +14,12 @@ use std::net::{IpAddr, SocketAddr};
 
 /// Where a candidate address came from (RFC 8445 §5.1.1.1). The kind only
 /// affects the local preference ordering here, not the wire.
+///
+/// Only `ServerReflexive` is produced by the current connector; the other
+/// kinds are kept so the priority rule is a faithful port of P2WLAN's
+/// `ice/gather` and can be exercised by a future host/relay gatherer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(dead_code)]
 pub enum CandidateKind {
     /// A local interface address (rarely useful for a NATed peer).
     Host,
