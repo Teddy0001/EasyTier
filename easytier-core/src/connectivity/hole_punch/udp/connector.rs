@@ -385,7 +385,7 @@ where
 
     #[tracing::instrument(skip(self))]
     async fn cone_to_cone(self: Arc<Self>, task_info: UdpPunchTaskInfo) -> Result<(), Error> {
-        let mut backoff = BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000]);
+        let mut backoff = BackOff::new(self.tuning.punch_backoff_ms.to_vec());
 
         loop {
             backoff.sleep_for_next_backoff().await;
@@ -415,8 +415,7 @@ where
 
     #[tracing::instrument(skip(self))]
     async fn sym_to_cone(self: Arc<Self>, task_info: UdpPunchTaskInfo) -> Result<(), Error> {
-        let mut backoff =
-            BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
+        let mut backoff = BackOff::new(self.tuning.punch_backoff_ms.to_vec());
         let mut round = 0;
         let mut port_idx = rand::random();
         loop {
@@ -830,8 +829,7 @@ where
             ),
         }
 
-        let mut backoff =
-            BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
+        let mut backoff = BackOff::new(self.tuning.punch_backoff_ms.to_vec());
         let mut round = 0;
         let mut port_idx = rand::random();
         // Tie the round-level cancellation to the claimed permit, and mark the
@@ -977,8 +975,7 @@ where
 
     #[tracing::instrument(skip(self))]
     async fn both_easy_sym(self: Arc<Self>, task_info: UdpPunchTaskInfo) -> Result<(), Error> {
-        let mut backoff =
-            BackOff::new(vec![1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000]);
+        let mut backoff = BackOff::new(self.tuning.punch_backoff_ms.to_vec());
 
         loop {
             backoff.sleep_for_next_backoff().await;
@@ -1154,7 +1151,7 @@ where
     }
 
     fn loop_interval_ms(&self) -> u64 {
-        5000
+        self.0.tuning.loop_interval_ms
     }
 }
 

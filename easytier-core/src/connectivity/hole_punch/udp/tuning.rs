@@ -44,6 +44,14 @@ pub struct PunchTuning {
     /// Number of fast synchronous sweep rounds before handing off to the
     /// bounded background retry loop (ported P2WLAN `probe_loop`).
     pub sym_fast_rounds: u32,
+    /// Wall-clock interval (ms) between evaluations of "who needs a punch".
+    /// The historical EasyTier value is 5000; aggressive lowers it so a punch
+    /// is discovered sooner.
+    pub loop_interval_ms: u64,
+    /// The first-send backoff sequence (ms) applied before each punch attempt.
+    /// The historical EasyTier sequence is `[1000, 1000, 2000, ...]`; aggressive
+    /// starts at 0 so the first packet fires immediately.
+    pub punch_backoff_ms: &'static [u64],
 }
 
 impl PunchTuning {
@@ -60,6 +68,8 @@ impl PunchTuning {
             hard_sym_scan_max: 800,
             rendezvous_lead_ms: 300,
             sym_fast_rounds: 4,
+            loop_interval_ms: 5000,
+            punch_backoff_ms: &[1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000],
         }
     }
 
@@ -76,6 +86,8 @@ impl PunchTuning {
             hard_sym_scan_max: 500,
             rendezvous_lead_ms: 150,
             sym_fast_rounds: 3,
+            loop_interval_ms: 5000,
+            punch_backoff_ms: &[1000, 1000, 2000, 4000, 4000, 8000, 8000, 16000, 64000],
         }
     }
 
@@ -92,6 +104,8 @@ impl PunchTuning {
             hard_sym_scan_max: 1200,
             rendezvous_lead_ms: 500,
             sym_fast_rounds: 6,
+            loop_interval_ms: 1000,
+            punch_backoff_ms: &[0, 500, 1000, 2000, 2000, 4000, 4000, 8000],
         }
     }
 
