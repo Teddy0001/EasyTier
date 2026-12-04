@@ -3,7 +3,21 @@
 > 本文件把「原定稿方案」逐条对照当前实现，列出**未完成项**，并作为收尾的执行清单。
 > 参照原方案：`docs/design-full.md`（原稿 `/home/zxf/.opencode/plan/2026-12-02-easytier-p2wlan-punch-fusion.md`）。
 
-## 一、逐 Phase 对照（收尾后）
+## 全接完成（2026-12-04）
+
+**WS1–WS11 全部落地**，P2WLAN 移植的策略**逐项接进生产路径**（不再有"已移植未接线"）：
+
+- WS1 对称预测：`predict_for_rendezvous` + `predict_ports_with_learning` + `targets_from_ports` + `bounded_prediction_window`；
+- WS2 C=0/micro-window 定时对齐；WS3 `ProbeLoop` 后台有界重试；WS4 候选排序（RFC8445 pair-priority）；
+- WS5 `SweepIterator` 驱动 server 扫描；WS6 账本 `admit`/`activate_start`/recovery/SYNC digest 校验；
+- WS7 分配模型准入（`infer_allocation_model`+`allocation_from_admission`）；WS8 其余全接；
+- WS11 打洞提速（`PunchTuning` 新增 `loop_interval_ms`/`punch_backoff_ms`，**默认档=原版值**）。
+
+**验证**：`cargo clippy --all-targets --features full --all -- -D warnings` = **0**；
+`easytier-core` 全量 **1137 passed / 0 failed / 1 ignored**。
+仅剩 **A6 / B7 / F\*** 属**真机验收门**（需双端对称环境）。
+
+---
 
 | Phase | 原方案要求 | 现状 | 状态 |
 |---|---|---|---|
