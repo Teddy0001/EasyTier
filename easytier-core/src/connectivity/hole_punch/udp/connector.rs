@@ -486,6 +486,10 @@ where
         }
         .to_string();
         let token = format!("{:032x}", rand::random::<u128>());
+        // Offer our observed fresh endpoint as an RFC 8445 candidate so the peer
+        // can pin the most likely mapping first (ported `hard_hard::candidates`).
+        let mapped = self.stun.get_udp_port_mapping(0).await.ok();
+        let offered = self.build_hard_hard_offered_candidates(mapped);
         let initiator = HardHardInitiator::new(
             dst_peer_id,
             token,
@@ -494,7 +498,7 @@ where
             0,
             my_caps.confidence,
             my_model,
-            Vec::new(),
+            offered,
         );
         let transport = SignalingHandshakeTransport {
             signaling: self.signaling.clone(),
@@ -510,6 +514,29 @@ where
                 HardHardRendezvous::Declined
             }
         }
+    }
+
+    /// Build the endpoint candidates we advertise during a Hard↔Hard offer.
+    ///
+    /// Ordered by RFC 8445 pair priority and de-duplicated (ported P2WLAN
+    /// `ice/gather`).
+    fn build_hard_hard_offered_candidates(
+        &self,
+        mapped: Option<std::net::SocketAddr>,
+    ) -> Vec<std::net::SocketAddr> {
+        use super::hard_hard::candidates::{CandidateKind, targets_from_ports};
+        let Some(mapped) = mapped else {
+            return Vec::new();
+        };
+        // Advertise our freshly observed server-reflexive endpoint as the
+        // anchor candidate; the ranked prediction window travels separately in
+        // the READY/SYNC agreement.
+        targets_from_ports(
+            mapped.ip(),
+            [mapped.port()],
+            CandidateKind::ServerReflexive,
+            super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS,
+        )
     }
 
     /// Build the authoritative session-ledger record for an agreed handshake.
