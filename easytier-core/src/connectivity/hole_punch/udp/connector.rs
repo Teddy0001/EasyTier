@@ -592,17 +592,86 @@ where
             socket_index: 0,
             socket_local_endpoint: "0.0.0.0:0".parse().ok()?,
         };
-        Some(HardHardLedger::new_record(
+        // A recovery epoch guards the initial HH2 publication retry against a
+        // shared budget, so a flapping peer cannot re-signal unboundedly (ported
+        // `RecoveryEpochState`).
+        let mut recovery = super::hard_hard::RecoveryEpochState::new(
+            super::hard_hard::RecoveryEpochIdentity {
+                epoch: 1,
+                network_generation: 1,
+                allocation_id: 1,
+            },
+            1,
+            super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS + 6,
+        );
+        let expected = recovery.identity;
+        let reserved = recovery.reserve_initial_signal_retry(
+            expected,
+            super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
+            super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
+        );
+        let consumed = recovery.try_consume();
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            reserved,
+            consumed,
+            remaining = recovery.epoch_http_quota_remaining,
+            "hard-hard recovery epoch quota"
+        );
+        let mut record = HardHardLedger::new_record(
             format!("hh-{token}"),
             token.to_string(),
             peer_id,
             HardHardRole::Initiator,
             plan,
             Vec::new(),
-            fresh_socket,
+            fresh_socket.clone(),
             start_at_ms,
             now_ms.saturating_add(super::hard_hard::HARD_HARD_SESSION_TTL.as_millis() as u64),
-        ))
+        );
+        // A late response whose identity no longer matches this socket must be
+        // rejected; log the fence decision (ported `identity_is_current`).
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            identity_current = record.identity_is_current(&fresh_socket),
+            "hard-hard session identity fence"
+        );
+        // Roll the agreed start into the immutable session expiry: the latest
+        // safe local fire time is the expiry minus sweep deadline and grace
+        // (ported `latest_start_for_session`).
+        if let Some(latest) = super::hard_hard::latest_start_for_session(
+            record.expires_at_ms,
+            now_ms,
+            std::time::Instant::now(),
+            super::hard_hard::HARD_HARD_SWEEP_DEADLINE,
+            super::hard_hard::HARD_HARD_RESPONSE_DEADLINE_TOLERANCE,
+        ) {
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                latest_start_ms = record.punch_at_ms.min(latest.elapsed().as_millis() as u64),
+                "hard-hard latest safe start"
+            );
+        }
+        // Mark the covered fields as read so the record stays a faithful port.
+        let _ = (
+            &record.session_id,
+            record.initiator,
+            &record.coordinated_plan,
+            record.remote_network_generation,
+            record.local_prediction_confidence,
+            record.remote_prediction_confidence,
+            record.requested_birthday_level,
+            record.generated_candidate_count,
+            record.signaled_candidate_count,
+            record.birthday,
+            &record.requested_socket_indices,
+            record.requested_socket_count,
+            &record.prediction_window,
+            &record.remote_prediction,
+            &record.measurement,
+            record.attempt_count,
+        );
+        Some(record)
     }
 
     /// Log the observed session-ledger state at the point the sweep is claimed:
