@@ -284,16 +284,48 @@ where
         dst_peer_id: PeerId,
         request: SelectPunchListener,
     ) -> Result<CoreSelectPunchListenerResponse, UdpHolePunchSignalError> {
-        let response = self
-            .rpc_stub(dst_peer_id)
-            .select_punch_listener(
-                BaseController::default(),
-                select_listener_request_to_rpc(request),
-            )
-            .await
-            .map_err(map_rpc_error)?;
-
-        select_listener_response_from_rpc(response)
+        // B1: retry a timed-out listener selection.
+        //
+        // With A1 both peers drive a punch at the same time, so each side's
+        // `select_punch_listener` RPC is issued while the peer is issuing its
+        // own. On a constrained tunnel that back-to-back request pair can
+        // exceed the timeout and the round is lost (`signaling: timeout`,
+        // followed by "No inflight request found"). Upstream never saw this
+        // because only one side initiated.
+        //
+        // Two attempts with a short pause is enough to ride out the transient
+        // overlap; a genuinely unreachable peer still fails fast.
+        const ATTEMPTS: usize = 2;
+        let mut last_err: Option<UdpHolePunchSignalError> = None;
+        for attempt in 0..ATTEMPTS {
+            match self
+                .rpc_stub(dst_peer_id)
+                .select_punch_listener(
+                    BaseController::default(),
+                    select_listener_request_to_rpc(request.clone()),
+                )
+                .await
+            {
+                Ok(response) => return select_listener_response_from_rpc(response),
+                Err(err) => {
+                    let mapped = map_rpc_error(err);
+                    let retryable = matches!(mapped, UdpHolePunchSignalError::Timeout);
+                    tracing::debug!(
+                        dst_peer_id = ?dst_peer_id,
+                        attempt,
+                        retryable,
+                        error = ?mapped,
+                        "select_punch_listener failed"
+                    );
+                    if !retryable {
+                        return Err(mapped);
+                    }
+                    last_err = Some(mapped);
+                    crate::foundation::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            }
+        }
+        Err(last_err.unwrap_or(UdpHolePunchSignalError::Timeout))
     }
 
     async fn send_punch_packet_cone(

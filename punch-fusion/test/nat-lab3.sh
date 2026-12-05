@@ -117,7 +117,12 @@ nat_rule(){ # ns kind dev
       ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
         -j MASQUERADE ;;
     *)
-      # cone：EIM 且端口保留（最常见）。不加任何端口改写。
+      # cone：普通 MASQUERADE —— 这正是真实家用路由器的行为。
+      # conntrack 对同一内部 (ip,port) 的同一目的保持同一公网映射，
+      # 不同内部端口得到不同公网端口（这就是 RFC 4787 的 EIM 定义：
+      # 映射只由内部 (ip,port) 决定，与目的无关）。
+      # 不要尝试用 SNAT --to-source 固定到单端口：那样会让同一 NAT 下的
+      # 多个并发 socket 抢占同一个公网端口，转发直接失效。
       ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
         -j MASQUERADE ;;
   esac
@@ -178,8 +183,15 @@ setup_nat(){ # A B
   # 抢先成功，打洞根本得不到验证机会。
   # 这里在对端私有网段上丢弃入向 UDP（保留 TCP 以便控制面），迫使流量走
   # 公网映射 + 打洞。
+  # 私有网段入向（旧写法，保留）
   ip netns exec cli-a iptables -I INPUT -p udp -s 10.212.12.0/24 -j DROP
   ip netns exec cli-b iptables -I INPUT -p udp -s 10.211.11.0/24 -j DROP
+  # D10（补充）：对端 LISTEN 端口 22010/22020 上的一切 UDP 也丢弃。
+  # direct-connect 会用对端的 public_ipv4 + LISTEN 端口（100.70.0.x:22010），
+  # 目标 IP 落在公网段，因此仅按私有网段过滤拦不住它。真实网络里
+  # 100.70.0.x:22010 因为 NAT 没有该映射而不可达，同机会直达。
+  ip netns exec cli-a iptables -I OUTPUT -p udp --dport 22020 -j DROP
+  ip netns exec cli-b iptables -I OUTPUT -p udp --dport 22010 -j DROP
   ok "NAT 拓扑就绪（A=$A B=$B，direct 旁路已屏蔽）"
 }
 
