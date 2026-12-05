@@ -88,10 +88,23 @@ sending hole punching packet request=SendPunchPacketCone {
 
 ## 3. CI 环境复现（**已验证 ✅，重要**）
 
-本机精确复现 CI 的 `Run tests` 后发现：**缺 `brctl` 会让 39+ 用例报 `NotFound`**。
+本机精确复现 CI 的 `Run tests` 后，逐步装齐 CI 的依赖，失败数一路下降：
+
+| 补齐的依赖 | 剩余失败 |
+|---|---|
+| 初始（无 brctl / 无 miniupnpd） | 58 |
+| `apt install bridge-utils`（提供 `brctl`） | 7 |
+| `apt install miniupnpd miniupnpd-iptables` | **3**（全是 DNS/并发噪声，见 §4） |
+
+> **`miniupnpd` 装法有坑**：默认安装会弹 debconf 交互界面（"自动启动 MiniUPnP？"）
+> 卡死。必须用非交互：
+> ```bash
+> sudo DEBIAN_FRONTEND=noninteractive apt-get install -y miniupnpd miniupnpd-iptables
+> sudo systemctl disable --now miniupnpd     # 测试自己会起实例，别让系统服务占用
+> ```
 
 ```bash
-sudo apt-get install -y bridge-utils     # ← 关键！CI 的 run-tests 里有这步
+sudo apt-get install -y bridge-utils miniupnpd miniupnpd-iptables
 sudo modprobe br_netfilter tun
 sudo sysctl -w net.bridge.bridge-nf-call-iptables=0
 sudo sysctl -w net.bridge.bridge-nf-call-ip6tables=0
@@ -101,16 +114,43 @@ sudo -E env "PATH=$PATH" EASYTIER_LINUX_BPF_INTEGRATION=required \
   ./target/debug/deps/easytier-<hash> --test-threads=32
 ```
 
-装 `brctl` 前：**58 失败**；装后：**4 失败**（且这 4 个都是本机环境差异，
-见 §4）。这解释了 CI 里 `Run tests` 的失败类别——**不是我们的打洞代码**。
+### 3.1 打洞相关用例验证（**关键**）
 
-## 4. 本机环境噪声（非代码问题）
+`tests::upnp_test::instances_build_direct_connection_via_upnp_udp_hole_punch`
+直接走 UPnP + UDP 打洞路径。补齐 `miniupnpd` 后 **通过**：
 
-| 用例 | 原因 |
+```
+miniupnpd[289400]: postrouting rule #0: MASQUERADE 172.30.1.2 51075
+test tests::upnp_test::instances_build_direct_connection_via_upnp_udp_hole_punch ... ok
+```
+
+**这间接验证了我们的打洞代码在真实 NAT + 真实 UPnP 环境下工作正常。**
+
+## 4. 本机环境噪声（非代码问题，**已逐个取证**）
+
+补齐全部 CI 依赖后，`easytier` crate 全量结果：
+**896 passed / 3 failed / 4 ignored**（共 903）。
+
+| 用例 | 单跑结果 | 根因（已取证） |
+|---|---|---|
+| `common::dns::tests::test_socket_addrs` | ❌ 稳定失败 | 该测试解析 `github-ci-test.easytier.cn` 并**断言恰好 2 条 A 记录**（CI 侧该域名配了 2 个 IP）。本机 DNS 只返回 1 条（`47.115.208.211`）。**纯外部 DNS 差异**，与代码无关。 |
+| `instance::dns_server::tests::test_magic_dns_server_instance` | ✅ **单跑通过** | 32 线程并发下的端口/时序竞争 |
+| `instance::dns_server::tests::test_magic_dns_update_replaces_records_for_same_client` | ✅ **单跑通过** | 同上 |
+
+> 这三个**都不能归因于打洞改动**。
+
+### 4.1 依赖补齐后的失败数变化（取证过程）
+
+| 步骤 | 失败数 |
 |---|---|
-| `common::dns::tests::test_socket_addrs` | 本机 DNS/`/etc/hosts` 解析数与 CI 不同 |
-| `instance::dns_server::tests::*` | 需要干净 DNS 环境 |
-| `socket::udp::tests::runtime_udp_bind_rejects_occupied_port` | 32 线程并发抢端口，单跑必过 |
+| 裸机（无 brctl / miniupnpd） | **58** |
+| `apt install bridge-utils` | 7 |
+| `apt install miniupnpd miniupnpd-iptables` | **3**（全是上面的 DNS/并发噪声） |
+
+### 4.2 参考：easytier-core 全量
+
+排除需 root/netns 的特权用例后：**1135 passed / 0 failed / 1 ignored**，
+其中 `connectivity::hole_punch` **208 passed / 0 failed**。
 
 ## 5. 结论与建议
 
