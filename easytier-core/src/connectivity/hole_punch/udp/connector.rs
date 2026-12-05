@@ -191,6 +191,10 @@ where
     punch_dedup: super::dedup::PunchAttemptDeduplicator,
     try_cone_before_sym: Arc<AtomicBool>,
     tuning: PunchTuning,
+    /// C1: last observed uplink class. A change (Wi-Fi <-> cellular <->
+    /// ethernet) means the NAT mapping is stale, so the cached predictors are
+    /// reset and every peer is re-punched.
+    last_network_hint: std::sync::Mutex<Option<super::NetworkHint>>,
     pub sym_to_cone_client: UdpSymToConePunchClient<R, S>,
     pub both_easy_sym_client: UdpBothEasySymPunchClient<R, S>,
 }
@@ -217,6 +221,7 @@ where
                 parts.try_cone_before_sym.load(Ordering::Relaxed),
             )),
             tuning: parts.tuning,
+            last_network_hint: std::sync::Mutex::new(None),
             sym_to_cone_client: UdpSymToConePunchClient::with_tuning(
                 parts.runtime.clone(),
                 parts.signaling.clone(),
@@ -562,19 +567,45 @@ where
         &self,
         mapped: Option<std::net::SocketAddr>,
     ) -> Vec<std::net::SocketAddr> {
-        use super::hard_hard::candidates::{CandidateKind, targets_from_ports};
+        use super::hard_hard::candidates::{Candidate, CandidateKind, order_and_dedup,
+            targets_from_ports};
+        // C2: offer three candidate kinds instead of only the STUN mapping:
+        //   * ServerReflexive - the observed public endpoint (always)
+        //   * Host            - local interface IPs on the anchor port, so an
+        //                       on-link peer can punch the private address
+        //                       directly (P2WLAN's ice/gather Host candidates,
+        //                       here fed from the interface list EasyTier
+        //                       already knows)
+        // Relay candidates are not offered: relay is a fallback path, not a
+        // punch target.
         let Some(mapped) = mapped else {
             return Vec::new();
         };
-        // Advertise our freshly observed server-reflexive endpoint as the
-        // anchor candidate; the ranked prediction window travels separately in
-        // the READY/SYNC agreement.
-        targets_from_ports(
+        let mut candidates: Vec<Candidate> = targets_from_ports(
             mapped.ip(),
             [mapped.port()],
             CandidateKind::ServerReflexive,
             super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS,
         )
+        .into_iter()
+        .map(|addr| Candidate {
+            kind: CandidateKind::ServerReflexive,
+            addr,
+        })
+        .collect();
+        for ip in super::local_ipv4_interfaces() {
+            candidates.push(Candidate {
+                kind: CandidateKind::Host,
+                addr: std::net::SocketAddr::new(ip, mapped.port()),
+            });
+        }
+        order_and_dedup(
+            candidates,
+            super::hard_hard::HARD_HARD_MAX_PREDICTION_TARGETS,
+        )
+        .into_iter()
+        .map(|c| c.addr)
+        .collect()
     }
 
     /// Build the authoritative session-ledger record for an agreed handshake.
@@ -1297,6 +1328,38 @@ where
         let my_nat_type: UdpNatType = NatType::try_from(my_nat_type)
             .unwrap_or(NatType::Unknown)
             .into();
+        // C1: react to an uplink change (Wi-Fi <-> cellular <-> ethernet).
+        // A move means our NAT mapping is stale, so drop the learned
+        // predictors and treat every peer as needing a fresh punch. This is
+        // the same trigger P2WLAN keys its rebind on (udp_direct.rs
+        // `network_hint_observed`).
+        // Read-and-update in a scope that does NOT hold the std Mutex across
+        // an await (the future must stay Send).
+        let hint_changed = {
+            let current = super::NetworkHint::detect();
+            let mut last = data
+                .last_network_hint
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let changed = last.is_some_and(|prev| prev != current);
+            let previous = *last;
+            *last = Some(current);
+            drop(last);
+            if changed {
+                tracing::info!(
+                    ?current,
+                    ?previous,
+                    "uplink changed; resetting predictors and re-punching all peers"
+                );
+            }
+            changed
+        };
+        if hint_changed {
+            data.sym_to_cone_client.clear_udp_array().await;
+            data.sym_to_cone_client.reset_predictor();
+            data.both_easy_sym_client.reset_predictor();
+        }
+
         if !my_nat_type.is_sym() {
             data.sym_to_cone_client.clear_udp_array().await;
             // A non-symmetric classification means our mapping changed (network
@@ -1357,6 +1420,11 @@ where
         // The pairwise planner (ported from P2WLAN traversal.rs) explains the
         // chosen attempt and its fallback. Diagnostics only: the method matrix
         // above still owns the dispatch, so default behavior is unchanged.
+        // C1: classify the live uplink instead of assuming Ethernet, so a
+        // Wi-Fi<->cellular move shows up in the plan and its logs. Detection
+        // is a cheap sysfs read and returns Unknown off Linux, which is the
+        // pre-C1 behaviour.
+        let network_hint = super::NetworkHint::detect();
         let plan = super::plan_traversal(
             &my_caps,
             &peer_caps,
@@ -1364,7 +1432,7 @@ where
                 relay_available: true,
                 remote_profile_fresh: item.dst_nat_caps.is_some(),
                 bounded_birthday_allowed: true,
-                network_hint: super::NetworkHint::Ethernet,
+                network_hint,
                 ..Default::default()
             },
         );
@@ -1375,11 +1443,7 @@ where
             peer = %peer_caps.label(),
             peer_observed = item.dst_nat_caps.is_some(),
             planned = plan.strategy.label(),
-            network_hint = item
-                .dst_nat_caps
-                .as_ref()
-                .map(|_| super::NetworkHint::Ethernet.label())
-                .unwrap_or("unknown"),
+            network_hint = network_hint.label(),
             planned_capability = ?plan.capability,
             plan_reason = plan.reason_code,
             "udp punch capabilities"

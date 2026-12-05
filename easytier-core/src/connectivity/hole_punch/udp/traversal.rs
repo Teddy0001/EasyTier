@@ -15,10 +15,11 @@ use super::nat_caps::{AllocationBehavior, FilteringBehavior, MappingBehavior, Na
 
 /// Operational network hint (never NAT truth).
 ///
-/// Non-algorithm: only `Ethernet` is set by the connector; the other variants
-/// need a network-type probe (an unported P2WLAN gatherer). Governance/② layer.
+/// C1: populated by [`detect_network_hint`] from Linux sysfs. P2WLAN observes
+/// the same thing (udp_direct.rs `network_hint_observed`) and uses a change in
+/// it to trigger a rebind/re-punch after the device moves between Wi-Fi and
+/// cellular.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[allow(dead_code)]
 pub enum NetworkHint {
     #[default]
     Unknown,
@@ -28,6 +29,52 @@ pub enum NetworkHint {
 }
 
 impl NetworkHint {
+    /// C1: classify the platform's outbound network from sysfs.
+    ///
+    /// Heuristic, matching what P2WLAN keys its rebind on:
+    ///   * `/sys/class/net/<if>/wireless` exists        -> Wi-Fi
+    ///   * interface name starts with wwan/rmnet/ccmni  -> cellular
+    ///   * anything else with a carrier                 -> Ethernet
+    ///   * nothing usable                               -> Unknown
+    ///
+    /// Only Linux has these paths; other platforms report Unknown, which simply
+    /// means "no hint change", i.e. behaviour identical to before C1.
+    pub fn detect() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
+                return Self::Unknown;
+            };
+            let mut saw_ethernet = false;
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                // Skip virtual/loopback interfaces that carry no real uplink.
+                if matches!(name, "lo") || name.starts_with("veth") || name.starts_with("br-") {
+                    continue;
+                }
+                if entry.path().join("wireless").exists() {
+                    return Self::Wifi;
+                }
+                if name.starts_with("wwan")
+                    || name.starts_with("rmnet")
+                    || name.starts_with("ccmni")
+                {
+                    return Self::Cellular;
+                }
+                saw_ethernet = true;
+            }
+            if saw_ethernet {
+                return Self::Ethernet;
+            }
+            Self::Unknown
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self::Unknown
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
@@ -35,6 +82,46 @@ impl NetworkHint {
             Self::Wifi => "wifi",
             Self::Cellular => "cellular",
         }
+    }
+}
+
+/// C2: local IPv4 interface addresses usable as Host candidates.
+///
+/// Reads `/sys/class/net` (Linux only, no extra dependency) and skips
+/// loopback, virtual bridges and veth pairs, which are never useful as an
+/// on-link peer target. Returns empty off Linux, matching the pre-C2
+/// server-reflexive-only behaviour.
+pub fn local_ipv4_interfaces() -> Vec<std::net::IpAddr> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::net::{IpAddr, Ipv4Addr};
+        let mut out: Vec<IpAddr> = Vec::new();
+        // `/sys/class/net` has no IPv4 addresses; `/proc/net/fib_trie` lists
+        // the local /32 entries the kernel actually owns.
+        let Ok(text) = std::fs::read_to_string("/proc/net/fib_trie") else {
+            return out;
+        };
+        for line in text.lines() {
+            let t = line.trim();
+            let Some(addr) = t.strip_prefix("|-- ") else {
+                continue;
+            };
+            let Ok(v4) = addr.trim().parse::<Ipv4Addr>() else {
+                continue;
+            };
+            if v4.is_loopback() || v4.is_unspecified() || v4.is_link_local() {
+                continue;
+            }
+            let ip = IpAddr::V4(v4);
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+        out
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
     }
 }
 

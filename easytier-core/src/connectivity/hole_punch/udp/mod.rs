@@ -96,7 +96,7 @@ pub(crate) use task::{UdpPunchCandidate, UdpPunchTaskInfo, collect_udp_punch_tas
 #[allow(unused_imports)]
 pub(crate) use traversal::{
     NetworkHint, TraversalCapability, TraversalContext, TraversalFallback, TraversalPlan,
-    TraversalStrategy, plan_traversal,
+    TraversalStrategy, local_ipv4_interfaces, plan_traversal,
 };
 pub use tuning::{PunchIntensity, PunchTuning, set_global_intensity};
 
