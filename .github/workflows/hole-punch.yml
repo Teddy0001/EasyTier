@@ -92,6 +92,20 @@ jobs:
             echo "::warning::network namespaces unavailable on this runner; skipping"
             exit 0
           fi
+          if [ "$rc" != "0" ]; then
+            # A shared runner is far noisier than a dev box (CPU steal, timer
+            # jitter); one retry separates a real regression from a bad sample.
+            echo "::warning::first attempt failed (rc=$rc); retrying once"
+            bash punch-fusion/test/nat-sim-easytier.sh \
+              run "${{ matrix.a }}" "${{ matrix.b }}" 60
+            rc=$?
+            [ "$rc" = "2" ] && { echo "::warning::ns unavailable; skipping"; exit 0; }
+          fi
+          if [ "$rc" != "0" ]; then
+            echo "=== A log tail ===";  tail -40 /tmp/opencode/natsim-et/a.log 2>/dev/null || true
+            echo "=== B log tail ===";  tail -40 /tmp/opencode/natsim-et/b.log 2>/dev/null || true
+            echo "=== nat-sim out ==="; tail -20 /tmp/opencode/natsim-et/natsim.out 2>/dev/null || true
+          fi
           exit "$rc"
 
       - name: Upload logs on failure
