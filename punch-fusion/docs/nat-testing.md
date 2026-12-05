@@ -158,3 +158,29 @@ test tests::upnp_test::instances_build_direct_connection_via_upnp_udp_hole_punch
 2. **双对称真机替代**：建议直接用 **P2WLAN 的 `nat-sim`**（方案 A），
    它的 hard-hard 矩阵已经过 P2WLAN 官方 CI 验证，成本最低。
 3. **本仓 `nat-lab2.sh`** 作为「内核级真实 NAT」的备选，拓扑还需一轮调试。
+
+---
+
+## 6. ⭐ 双对称验证已打通（推荐方案）
+
+**`nat-sim-easytier.sh` 已完整跑通，全部组合 P2P 100%**，详见
+`p5-double-symmetric-validation.md`。
+
+```bash
+./punch-fusion/test/nat-sim-easytier.sh run random random 60   # 硬对称↔硬对称
+./punch-fusion/test/nat-sim-easytier.sh matrix 50              # 全矩阵
+```
+
+三个必须的对接参数（踩坑）：
+1. 会合节点用 **TCP**（shim 劫持全部 127.x UDP）；
+2. EasyTier 加 **`--bind-device false`**；
+3. `nat_sim.py` 加 **`--egress-capture shim`**。
+
+| 组合 | 结果 |
+|---|---|
+| step ↔ step | 5/5 ✅ |
+| step ↔ random | 5/5 ✅ |
+| **random ↔ random** | **5/5 ✅** |
+
+> `nat-lab3.sh`（netns + iptables + bridge）作为内核级对照保留，
+> 但其拓扑还需调优；**双对称回归请用 `nat-sim-easytier.sh`**。
