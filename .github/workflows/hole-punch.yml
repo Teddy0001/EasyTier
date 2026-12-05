@@ -1,0 +1,125 @@
+name: Hole Punch Matrix
+
+# 验证打洞能力在各类 NAT 组合下是否成立。
+# 使用仓库内置的 nat-sim（punch-fusion/test/vendor/nat-sim），
+# 纯用户态、不需要 root、不需要真实网卡。
+#
+# 判定方式（确定性）：在窗口内 easytier-cli -o json peer list
+# 出现过一次 cost=p2p 且 tunnel_proto ∈ {tcp,udp} 即判该组合通过。
+
+on:
+  push:
+    branches: ["releases/**", "main", "develop"]
+  pull_request:
+    branches: ["main", "develop"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hole-punch-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nat-matrix:
+    name: NAT ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # eim    = 端点无关映射（锥形）
+          # step   = 地址端口相关 + 端口递增（易对称）
+          # random = 地址端口相关 + 端口随机（硬对称）
+          - { name: "cone↔cone",            a: eim,    b: eim    }
+          - { name: "cone↔easysym",         a: eim,    b: step   }
+          - { name: "cone↔hardsym",         a: eim,    b: random }
+          - { name: "easysym↔easysym",      a: step,   b: step   }
+          - { name: "easysym↔hardsym",      a: step,   b: random }
+          - { name: "hardsym↔hardsym",      a: random, b: random }
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Install build deps (cc for the egress shim)
+        run: sudo apt-get update && sudo apt-get install -y build-essential
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: hole-punch
+
+      - name: Build easytier-core / easytier-cli
+        run: |
+          cargo build --release -p easytier \
+            --bin easytier-core --bin easytier-cli
+
+      - name: Run NAT topology (${{ matrix.a }} ↔ ${{ matrix.b }})
+        env:
+          CONNECT_TIMEOUT: "90"
+        run: |
+          bash punch-fusion/test/nat-sim-easytier.sh \
+            run "${{ matrix.a }}" "${{ matrix.b }}" 60
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nat-logs-${{ matrix.a }}-${{ matrix.b }}
+          path: /tmp/opencode/natsim-et/
+          if-no-files-found: ignore
+
+  relay-fallback:
+    name: Relay fallback (UDP blackhole)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Install build deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: hole-punch
+
+      - name: Build
+        run: |
+          cargo build --release -p easytier \
+            --bin easytier-core --bin easytier-cli
+
+      - name: Direct paths blackholed must still reach relay
+        run: |
+          bash punch-fusion/test/nat-sim-easytier.sh relay 60
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nat-logs-relay
+          path: /tmp/opencode/natsim-et/
+          if-no-files-found: ignore
+
+  hole-punch-result:
+    name: Hole Punch Required
+    if: always()
+    needs: [ nat-matrix, relay-fallback ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce results
+        env:
+          MATRIX_RESULT: ${{ needs.nat-matrix.result }}
+          RELAY_RESULT: ${{ needs.relay-fallback.result }}
+        run: |
+          set -euo pipefail
+          echo "matrix=$MATRIX_RESULT relay=$RELAY_RESULT"
+          test "$MATRIX_RESULT" = "success"
+          test "$RELAY_RESULT" = "success"
+          echo "all NAT topologies and relay fallback passed"
