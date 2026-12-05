@@ -15,7 +15,8 @@
 # ============================================================================
 set -uo pipefail
 LAB=/tmp/opencode/nat-lab
-ET_DIR="${ET_DIR:-/home/zxf/gitlabREPO/0_personnal_repos/EasyTier/target/release}"
+_LAB_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ET_DIR="${ET_DIR:-$_LAB_REPO/target/release}"
 ET_CORE="${ET_CORE:-$ET_DIR/easytier-core}"
 ET_CLI="${ET_CLI:-$ET_DIR/easytier-cli}"
 PUNCH="${PUNCH_INTENSITY:-aggressive}"

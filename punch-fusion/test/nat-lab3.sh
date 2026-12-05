@@ -29,7 +29,10 @@
 # ============================================================================
 set -uo pipefail
 LAB="${LAB:-/tmp/opencode/nat-lab3}"
-ET_DIR="${ET_DIR:-/home/zxf/gitlabREPO/0_personnal_repos/EasyTier/target/release}"
+# Resolve the repo root from this script's own location so the lab also works
+# in CI (where the checkout is not under /home/zxf/...).
+_LAB_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ET_DIR="${ET_DIR:-$_LAB_REPO/target/release}"
 ET_CORE="$ET_DIR/easytier-core"; ET_CLI="$ET_DIR/easytier-cli"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STUN_PY="$HERE/stun-server.py"

@@ -19,7 +19,8 @@
 # ============================================================================
 set -uo pipefail
 LAB=/tmp/opencode/nat-lab2
-ET_DIR="${ET_DIR:-/home/zxf/gitlabREPO/0_personnal_repos/EasyTier/target/release}"
+_LAB_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ET_DIR="${ET_DIR:-$_LAB_REPO/target/release}"
 ET_CORE="$ET_DIR/easytier-core"; ET_CLI="$ET_DIR/easytier-cli"
 PUNCH="${PUNCH_INTENSITY:-aggressive}"
 NET_NAME="${NET_NAME:-natlab2}"
@@ -143,8 +144,8 @@ cmd_p2p(){
   setup "$A" "$B"
   # 本地 STUN：监听两侧公网地址
   # STUN：每侧一个服务器，带 alt 端口以支持 CHANGE-REQUEST 判型
-  ip netns exec srv python3 /home/zxf/gitlabREPO/0_personnal_repos/EasyTier/punch-fusion/test/stun-server.py 100.70.0.2 3478 100.70.0.3 3478 > "$LAB/stun-a.log" 2>&1 &
-  ip netns exec srv python3 /home/zxf/gitlabREPO/0_personnal_repos/EasyTier/punch-fusion/test/stun-server.py 100.70.1.2 3478 100.70.1.3 3478 > "$LAB/stun-b.log" 2>&1 &
+  ip netns exec srv python3 "$HERE/stun-server.py" 100.70.0.2 3478 100.70.0.3 3478 > "$LAB/stun-a.log" 2>&1 &
+  ip netns exec srv python3 "$HERE/stun-server.py" 100.70.1.2 3478 100.70.1.3 3478 > "$LAB/stun-b.log" 2>&1 &
   sleep 1
   log "A=$A  B=$B  (punch=$PUNCH, 独立 NAT 命名空间)"
   # 会合节点跑在 srv

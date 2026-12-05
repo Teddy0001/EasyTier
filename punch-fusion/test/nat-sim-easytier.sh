@@ -211,6 +211,29 @@ relay_test(){
   bad "relay 回落不符合预期"; return 1
 }
 
+# === Isolate into a loopback-only network namespace ===
+#
+# On the host, EasyTier can reach its peer over a real NIC (10.x / 172.x),
+# which bypasses the nat-sim UDP shim entirely and makes every "P2P" result a
+# false positive. A namespace that only has `lo` guarantees all UDP egress is
+# 127.x and therefore must pass through the shim.
+#
+# NATSIM_INSIDE_NETNS=1 means "already isolated" (set by the re-exec below, or
+# by the caller). If `unshare -Urn` is unavailable (some CI sandboxes deny
+# unprivileged user namespaces) we fall back to `sudo unshare -n`, and if that
+# also fails we run in place and warn loudly rather than silently producing
+# bogus results.
+if [ "${NATSIM_INSIDE_NETNS:-0}" != "1" ]; then
+  export NATSIM_INSIDE_NETNS=1
+  if unshare -Urn true 2>/dev/null; then
+    exec unshare -Urn bash -c 'ip link set lo up; exec bash "$@"' _ "$0" "$@"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    exec sudo -n unshare -n bash -c 'ip link set lo up; exec bash "$@"' _ "$0" "$@"
+  else
+    echo "[nat-sim] WARNING: cannot create a network namespace; results may be false positives" >&2
+  fi
+fi
+
 case "${1:-}" in
   run)     shift; run "$@" ;;
   matrix)  matrix "${2:-45}" ;;
