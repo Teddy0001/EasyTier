@@ -74,18 +74,30 @@ veth(){ # ns1 ns2 ip1/prefix ip2/prefix -> 返回 ns2 侧设备名
   echo "${v}p"
 }
 
+# D9 修复：真实 NAT 不保留源端口。
+# 默认 MASQUERADE 在源端口可用时会原样保留（端口 = 本地端口），
+# 这与真实运营商 NAT 不符，会掩盖「通告映射已过期」这类问题。
+# 这里把每侧的映射端口限定到一个**与本地端口不重叠的区间**：
+#   nat-a -> 30000-34999, nat-b -> 40000-44999
+# 于是 local_port != mapped_port 恒成立，映射漂移问题得以复现。
+NAT_PORT_RANGE_A=30000-34999
+NAT_PORT_RANGE_B=40000-44999
+
 nat_rule(){ # ns kind dev
   local ns=$1 kind=$2 dev=$3
   ip netns exec "$ns" sysctl -q -w net.ipv4.ip_forward=1
   ip netns exec "$ns" iptables -P FORWARD ACCEPT
-  case "$kind" in
-    symmetric|easysym)
-      ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE --random-fully ;;
-    prcone)
-      ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE ;;
-    *)
-      ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE ;;
-  esac
+  local ports extra=""
+  [ "$ns" = nat-a ] && ports=$NAT_PORT_RANGE_A || ports=$NAT_PORT_RANGE_B
+  [ "$kind" = symmetric ] || [ "$kind" = easysym ] && extra="--random-fully"
+  # UDP 做端口改写（打洞走 UDP）；TCP 用普通 MASQUERADE（只用于会合/控制面）
+  ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
+    -j MASQUERADE $extra --to-ports "$ports"
+  ip netns exec "$ns" iptables -t nat -A POSTROUTING -p tcp -o "$dev" \
+    -j MASQUERADE
+  # ICMP（连通性自检）与其它协议：普通 MASQUERADE，不做端口改写
+  ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" \
+    -j MASQUERADE
 }
 
 base_setup(){
