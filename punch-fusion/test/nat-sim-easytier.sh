@@ -218,20 +218,23 @@ relay_test(){
 # false positive. A namespace that only has `lo` guarantees all UDP egress is
 # 127.x and therefore must pass through the shim.
 #
-# NATSIM_INSIDE_NETNS=1 means "already isolated" (set by the re-exec below, or
-# by the caller). If `unshare -Urn` is unavailable (some CI sandboxes deny
-# unprivileged user namespaces) we fall back to `sudo unshare -n`, and if that
-# also fails we run in place and warn loudly rather than silently producing
-# bogus results.
+# Re-exec is done by exporting NATSIM_INSIDE_NETNS=1 and running the script
+# again inside the namespace; the sentinel stops the recursion. If namespaces
+# cannot be created we print a clear skip marker and exit 2 so CI can tell
+# "environment unsupported" apart from "punch failed".
 if [ "${NATSIM_INSIDE_NETNS:-0}" != "1" ]; then
-  export NATSIM_INSIDE_NETNS=1
+  _self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
   if unshare -Urn true 2>/dev/null; then
-    exec unshare -Urn bash -c 'ip link set lo up; exec bash "$@"' _ "$0" "$@"
-  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    exec sudo -n unshare -n bash -c 'ip link set lo up; exec bash "$@"' _ "$0" "$@"
-  else
-    echo "[nat-sim] WARNING: cannot create a network namespace; results may be false positives" >&2
+    exec env NATSIM_INSIDE_NETNS=1 unshare -Urn -- \
+      bash -c 'ip link set lo up 2>/dev/null; exec bash "$@"' _ "$_self" "$@"
   fi
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    exec env NATSIM_INSIDE_NETNS=1 sudo -n unshare -n -- \
+      bash -c 'ip link set lo up 2>/dev/null; exec bash "$@"' _ "$_self" "$@"
+  fi
+  echo "[nat-sim] SKIP: cannot create a network namespace in this environment;" >&2
+  echo "[nat-sim] SKIP: running without isolation would produce false positives." >&2
+  exit 2
 fi
 
 case "${1:-}" in
