@@ -120,7 +120,7 @@ run(){
 
   # 会合节点必须走 TCP：shim 劫持所有 127.x UDP
   RUST_LOG="$RUST_LOG_LEVEL" env -u LD_PRELOAD "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name rendezvous -l tcp://127.0.0.1:11010 --no-tun --disable-upnp \
+    --instance-name rendezvous -l tcp://127.0.0.2:11010 --no-tun --disable-upnp \
     > "$LAB/rendezvous.log" 2>&1 &
   sleep 1.5
 
@@ -131,7 +131,7 @@ run(){
     P2WLAN_NAT_SIM_BLOCK_TCP=1 P2WLAN_NAT_SIM_BLOCK_TCP_PORTS=22020-22020 \
     P2WLAN_NAT_SIM_BLOCK_UDP_PORTS=22020-22020 \
     RUST_LOG="$RUST_LOG_LEVEL" "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name node-a -p tcp://127.0.0.1:11010 -l udp://0.0.0.0:22010 \
+    --instance-name node-a -p tcp://127.0.0.2:11010 -l udp://0.0.0.0:22010 \
     --rpc-portal 127.0.0.1:16881 \
     $sa --stun-servers-v6 --disable-ipv6 true --punch-intensity "$PUNCH" --no-tun --disable-upnp \
     --bind-device false --ipv4 10.126.126.1 > "$LAB/a.log" 2>&1 &
@@ -140,7 +140,7 @@ run(){
     P2WLAN_NAT_SIM_BLOCK_TCP=1 P2WLAN_NAT_SIM_BLOCK_TCP_PORTS=22010-22010 \
     P2WLAN_NAT_SIM_BLOCK_UDP_PORTS=22010-22010 \
     RUST_LOG="$RUST_LOG_LEVEL" "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name node-b -p tcp://127.0.0.1:11010 -l udp://0.0.0.0:22020 \
+    --instance-name node-b -p tcp://127.0.0.2:11010 -l udp://0.0.0.0:22020 \
     --rpc-portal 127.0.0.1:16882 \
     $sb --stun-servers-v6 --disable-ipv6 true --punch-intensity "$PUNCH" --no-tun --disable-upnp \
     --bind-device false --ipv4 10.126.126.2 > "$LAB/b.log" 2>&1 &

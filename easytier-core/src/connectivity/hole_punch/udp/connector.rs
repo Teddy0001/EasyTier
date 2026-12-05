@@ -665,11 +665,28 @@ where
             remaining = recovery.epoch_http_quota_remaining,
             "hard-hard recovery epoch quota"
         );
+        // A4: pick the role by peer id instead of hard-coding Initiator.
+        //
+        // This block used to hard-code `HardHardRole::Initiator`, which was
+        // harmless while only the lower peer id drove a symmetric punch. Now
+        // that both ends run it (A1), a hard-coded Initiator makes BOTH sides
+        // initiators: each builds its own session with `initiator: true`,
+        // neither acts as the responder, and the agreement can never complete.
+        //
+        // P2WLAN splits the roles explicitly (initiator.rs / responder.rs).
+        // Here the split is deterministic and symmetric - the lower peer id is
+        // the initiator - so the two sides always disagree on the role.
+        let my_peer_id = self.peer_source.local_peer_id();
+        let hard_hard_role = if my_peer_id < dst_peer_id {
+            HardHardRole::Initiator
+        } else {
+            HardHardRole::Responder
+        };
         let record = HardHardLedger::new_record(
             format!("hh-{token}"),
             token.to_string(),
             peer_id,
-            HardHardRole::Initiator,
+            hard_hard_role,
             plan,
             Vec::new(),
             fresh_socket.clone(),
