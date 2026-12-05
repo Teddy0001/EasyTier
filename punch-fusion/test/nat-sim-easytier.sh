@@ -35,6 +35,13 @@ NET_NAME="${NET_NAME:-natsim-et}"
 NET_SECRET="${NET_SECRET:-natsim-et-secret-0123456789}"
 PUNCH="${PUNCH_INTENSITY:-aggressive}"
 CONNECT_TIMEOUT="${CONNECT_TIMEOUT:-60}"
+# Rendezvous address MUST NOT fall inside the shim's 127.x interception range,
+# otherwise every UDP packet to it is hijacked into the simulated NAT and the
+# node looks like an unreachable punch peer (this was the real cause of the
+# "we always punch the rendezvous peer" symptom). Bind it on a dedicated
+# loopback alias that the shim ignores.
+RENDEZVOUS_IP="${RENDEZVOUS_IP:-192.168.200.1}"
+RENDEZVOUS_URL="tcp://$RENDEZVOUS_IP:11010"
 RUST_LOG_LEVEL="${RUST_LOG_LEVEL:-info}"
 
 C_G=$'\e[32m'; C_R=$'\e[31m'; C_C=$'\e[36m'; C_Y=$'\e[33m'; C_0=$'\e[0m'
@@ -93,6 +100,9 @@ run(){
   local extra=("$@")
 
   cleanup; build_shim || return 1
+  # The rendezvous binds a dedicated loopback alias outside 127.0.0.0/8 so the
+  # egress shim (which only intercepts 127.x UDP) leaves control traffic alone.
+  ip addr add "$RENDEZVOUS_IP/32" dev lo 2>/dev/null || true
   [ -x "$ET_CORE" ] || { bad "缺少 $ET_CORE（先 cargo build --release）"; return 1; }
 
   log "nat-sim: A=$mode_a B=$mode_b ${extra[*]:-}"
@@ -120,7 +130,7 @@ run(){
 
   # 会合节点必须走 TCP：shim 劫持所有 127.x UDP
   RUST_LOG="$RUST_LOG_LEVEL" env -u LD_PRELOAD "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name rendezvous -l tcp://127.0.0.2:11010 --no-tun --disable-upnp \
+    --instance-name rendezvous -l "$RENDEZVOUS_URL" --no-tun --disable-upnp \
     > "$LAB/rendezvous.log" 2>&1 &
   sleep 1.5
 
@@ -131,7 +141,7 @@ run(){
     P2WLAN_NAT_SIM_BLOCK_TCP=1 P2WLAN_NAT_SIM_BLOCK_TCP_PORTS=22020-22020 \
     P2WLAN_NAT_SIM_BLOCK_UDP_PORTS=22020-22020 \
     RUST_LOG="$RUST_LOG_LEVEL" "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name node-a -p tcp://127.0.0.2:11010 -l udp://0.0.0.0:22010 \
+    --instance-name node-a -p "$RENDEZVOUS_URL" -l udp://0.0.0.0:22010 \
     --rpc-portal 127.0.0.1:16881 \
     $sa --stun-servers-v6 --disable-ipv6 true --punch-intensity "$PUNCH" --no-tun --disable-upnp \
     --bind-device false --ipv4 10.126.126.1 > "$LAB/a.log" 2>&1 &
@@ -140,7 +150,7 @@ run(){
     P2WLAN_NAT_SIM_BLOCK_TCP=1 P2WLAN_NAT_SIM_BLOCK_TCP_PORTS=22010-22010 \
     P2WLAN_NAT_SIM_BLOCK_UDP_PORTS=22010-22010 \
     RUST_LOG="$RUST_LOG_LEVEL" "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name node-b -p tcp://127.0.0.2:11010 -l udp://0.0.0.0:22020 \
+    --instance-name node-b -p "$RENDEZVOUS_URL" -l udp://0.0.0.0:22020 \
     --rpc-portal 127.0.0.1:16882 \
     $sb --stun-servers-v6 --disable-ipv6 true --punch-intensity "$PUNCH" --no-tun --disable-upnp \
     --bind-device false --ipv4 10.126.126.2 > "$LAB/b.log" 2>&1 &

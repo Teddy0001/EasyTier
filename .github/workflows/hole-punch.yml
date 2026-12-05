@@ -116,6 +116,44 @@ jobs:
           path: /tmp/opencode/natsim-et/
           if-no-files-found: ignore
 
+  kernel-lab:
+    # C2-c-4: kernel-level lab (netns + veth + nftables). This is the only job
+    # that can exercise Host candidates and a real EIM cone NAT, which the
+    # user-space nat-sim cannot. Gates on the same-LAN case, which is the
+    # part of this lab that is known-good; the NATed case is reported but not
+    # gated (its fidelity limit is documented in docs/simulation).
+    name: Kernel lab (same-LAN Host candidates)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Install netns/nft deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iproute2 iptables nftables tcpdump
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: hole-punch
+      - name: Build
+        run: |
+          cargo build --release -p easytier \
+            --bin easytier-core --bin easytier-cli
+      - name: Same-LAN Host-candidate direct connect
+        env:
+          CONNECT_TIMEOUT: "120"
+        run: |
+          sudo -E env "PATH=$PATH" bash punch-fusion/test/nat-lab3.sh same-lan 110
+      - name: NATed cone (informational, non-gating)
+        continue-on-error: true
+        env:
+          CONNECT_TIMEOUT: "120"
+        run: |
+          sudo -E env "PATH=$PATH" bash punch-fusion/test/nat-lab3.sh p2p cone cone 110 || true
+      - name: Cleanup
+        if: always()
+        run: sudo -E env "PATH=$PATH" bash punch-fusion/test/nat-lab3.sh cleanup || true
+
   relay-fallback:
     name: Relay fallback (UDP blackhole)
     runs-on: ubuntu-24.04
@@ -152,16 +190,18 @@ jobs:
   hole-punch-result:
     name: Hole Punch Required
     if: always()
-    needs: [ nat-matrix, relay-fallback ]
+    needs: [ nat-matrix, relay-fallback, kernel-lab ]
     runs-on: ubuntu-latest
     steps:
       - name: Enforce results
         env:
           MATRIX_RESULT: ${{ needs.nat-matrix.result }}
           RELAY_RESULT: ${{ needs.relay-fallback.result }}
+          KERNEL_RESULT: ${{ needs.kernel-lab.result }}
         run: |
           set -euo pipefail
-          echo "matrix=$MATRIX_RESULT relay=$RELAY_RESULT"
+          echo "matrix=$MATRIX_RESULT relay=$RELAY_RESULT kernel=$KERNEL_RESULT"
           test "$MATRIX_RESULT" = "success"
           test "$RELAY_RESULT" = "success"
+          test "$KERNEL_RESULT" = "success"
           echo "all NAT topologies and relay fallback passed"

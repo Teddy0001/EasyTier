@@ -1112,7 +1112,16 @@ where
                     attempts = window.attempts,
                     "hard-hard micro-window warm-up round"
                 );
-                let deadline = std::time::Duration::from_millis(window.deadline_ms);
+                // The micro-window is about *pacing* the sends, not about
+                // bounding socket preparation. A warm-up round still has to
+                // build the full socket array (hard_sym_socket_count, up to 84)
+                // and run STUN for each socket before it can send anything, so
+                // the 1s micro-window deadline alone always expired before the
+                // first packet. Allow at least the sweep deadline so the round
+                // can actually fire; the sub-second micro-window still shapes
+                // how the sends are spaced once preparation is done.
+                let deadline = std::time::Duration::from_millis(window.deadline_ms)
+                    .max(super::hard_hard::sweep_deadline());
                 let ret = self
                     .run_sym_sweep_round(
                         task_info.dst_peer_id,
@@ -1121,7 +1130,13 @@ where
                         task_info.my_nat_type,
                         &cancellation,
                         deadline,
-                        Some(plan_punch_at_ms),
+                        // The micro-window is an *early* bounded round: its job
+                        // is to hit a just-opened mapping before it cools, so it
+                        // must not wait for the shared punch instant (that wait
+                        // is what the C=0 window below is for). Passing the
+                        // agreed instant here made the warm-up sleep the whole
+                        // lead time and then get cancelled by its 1s budget.
+                        None,
                     )
                     .await;
                 let ret = self.map_client_result(task_info.dst_peer_id, ret);
