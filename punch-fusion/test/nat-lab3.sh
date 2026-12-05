@@ -1,50 +1,72 @@
 #!/usr/bin/env bash
 # ============================================================================
-# EasyTier NAT 环境验板 v3 · 单一「公网 L2 段」拓扑（正确的打洞模型）
+# EasyTier NAT 内核级验板（netns + veth + iptables）
 #
-#                    ┌──────────── 公网 L2 (bridge br0, 100.70.0.0/24) ───────────┐
-#   cli-a(10.211.11.2)─nat-a(100.70.0.1)────br0────srv(100.70.0.2)────br0────nat-b(100.70.0.3)──cli-b(10.212.12.2)
+# 与 nat-sim（用户态）互补：这里用**真实内核栈**（路由/ARP/conntrack），
+# 每侧拥有真实的非回环地址，因此可以验证 Host 候选与同 LAN 直连。
 #
-#   关键点（决定了打洞能否成功）：
-#   1. 两侧 NAT 的公网口在**同一个 L2 段**（真实互联网模型，可互相 ARP）；
-#   2. **STUN 与会合都用同一个地址 100.70.0.2** ——
-#      RFC 打洞要求双端映射朝向同一目的，否则对端回包无法被 conntrack 反解；
-#   3. 两个 NAT 是**独立 netns** → 独立 conntrack 表（这才是「两个不同运营商的 NAT」）。
+# 拓扑（默认 = 两个独立 NAT，公网在同一个 L2 段）：
 #
-# 用法（root）：
-#   ./nat-lab3.sh verify <cone|symmetric|prcone>   # 验证 NAT 类型
-#   ./nat-lab3.sh p2p <A> <B> [轮数]                # 双端打洞实测
-#   ./nat-lab3.sh matrix [轮数]
+#        ┌────────────── srv / 公网段 100.70.0.0/24 (br0) ──────────────┐
+#        │  100.70.0.2 (STUN#1)  100.70.0.4 (STUN#2)   100.70.0.2:11010 │
+#        └──────┬───────────────────────────────────────────────┬───────┘
+#       nat-a 100.70.0.1                                  nat-b 100.70.0.3
+#       (MASQUERADE / --random-fully)                     (同上)
+#               │                                               │
+#       cli-a 10.211.11.2                               cli-b 10.212.12.2
+#       ↑ 真实非回环地址 → 产生 Host 候选                 ↑ 同上
+#
+# 同 LAN 模式（--same-lan）：cli-a 与 cli-b 直接挂在同一个 bridge 上，
+# 没有 NAT，用于验证 Host 候选直连（同局域网优化）。
+#
+# 用法：
+#   ./nat-lab3.sh verify <cone|symmetric>        NAT 类型判定
+#   ./nat-lab3.sh p2p <A> <B> [秒数]             穿 NAT 打洞
+#   ./nat-lab3.sh same-lan [秒数]                 同 LAN 直连（Host 候选）
+#   ./nat-lab3.sh matrix [秒数]                   全部 NAT 组合
+#   ./nat-lab3.sh candidates <A> <B>              打印候选列表（验证 C2）
 #   ./nat-lab3.sh cleanup
 # ============================================================================
 set -uo pipefail
-LAB=/tmp/opencode/nat-lab3
+LAB="${LAB:-/tmp/opencode/nat-lab3}"
 ET_DIR="${ET_DIR:-/home/zxf/gitlabREPO/0_personnal_repos/EasyTier/target/release}"
 ET_CORE="$ET_DIR/easytier-core"; ET_CLI="$ET_DIR/easytier-cli"
-STUN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/stun-server.py"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STUN_PY="$HERE/stun-server.py"
 PUNCH="${PUNCH_INTENSITY:-aggressive}"
 NET_NAME="${NET_NAME:-natlab3}"
 NET_SECRET="${NET_SECRET:-natlab3-secret-0123456789}"
+CONNECT_TIMEOUT="${CONNECT_TIMEOUT:-120}"
+RUST_LOG_LEVEL="${RUST_LOG_LEVEL:-info}"
 PUB_NET=100.70.0
-SRV_IP="$PUB_NET.2"
+SRV_IP="$PUB_NET.2"          # STUN#1 + 会合
+SRV_IP2="$PUB_NET.4"         # STUN#2（不同 IP，满足判型 >=2 服务器）
+RPC_A=127.0.0.1:16891
+RPC_B=127.0.0.1:16892
 C_G=$'\e[32m'; C_R=$'\e[31m'; C_C=$'\e[36m'; C_Y=$'\e[33m'; C_0=$'\e[0m'
-log(){ echo "${C_C}[nat-lab]${C_0} $*"; }
-ok(){  echo "${C_G}[  OK  ]${C_0} $*"; }
-bad(){ echo "${C_R}[ FAIL ]${C_0} $*"; }
+log(){  echo "${C_C}[nat-lab]${C_0} $*"; }
+ok(){   echo "${C_G}[  OK  ]${C_0} $*"; }
+bad(){  echo "${C_R}[ FAIL ]${C_0} $*"; }
 warn(){ echo "${C_Y}[ warn ]${C_0} $*"; }
+
+kill_by_pattern(){ # 精确匹配，避免 pkill -f 自杀
+  local pat=$1
+  ps -eo pid=,args= --no-headers | awk -v p="$pat" '$0 ~ p {print $1}' \
+    | while read -r pid; do kill "$pid" 2>/dev/null || true; done
+}
 
 cleanup(){
   for n in cli-a cli-b nat-a nat-b srv; do ip netns del "$n" >/dev/null 2>&1 || true; done
-  for v in br0 br-sa br-sb br-na br-nb pa na pb nb; do ip link del "$v" >/dev/null 2>&1 || true; done
+  for v in br0 br-sa br-sb br-na br-nb br-cli; do ip link del "$v" >/dev/null 2>&1 || true; done
   rm -f /var/run/netns/* 2>/dev/null || true
-  pkill -f "easytier-core.*$NET_NAME" >/dev/null 2>&1 || true
-  pkill -f "stun-server.py" >/dev/null 2>&1 || true
+  kill_by_pattern "easytier-core.*${NET_NAME}"
+  kill_by_pattern "stun-server\.py"
   rm -rf "$LAB"
 }
 
-veth(){ # ns1 ns2 ip1/prefix ip2/prefix
+veth(){ # ns1 ns2 ip1/prefix ip2/prefix -> 返回 ns2 侧设备名
   local n1=$1 n2=$2 a1=$3 a2=$4
-  local v="v$(printf '%04x%04x' $RANDOM $RANDOM)"
+  local v="v$(printf '%04x%04x' $((RANDOM)) $((RANDOM)))"
   ip link add "$v" type veth peer name "${v}p"
   ip link set "$v" netns "$n1"; ip link set "${v}p" netns "$n2"
   ip netns exec "$n1" ip addr add "$a1" dev "$v";    ip netns exec "$n1" ip link set "$v" up
@@ -52,88 +74,222 @@ veth(){ # ns1 ns2 ip1/prefix ip2/prefix
   echo "${v}p"
 }
 
-setup(){
-  local A=$1 B=$2
-  cleanup; sleep 0.3; cleanup; mkdir -p "$LAB"
+nat_rule(){ # ns kind dev
+  local ns=$1 kind=$2 dev=$3
+  ip netns exec "$ns" sysctl -q -w net.ipv4.ip_forward=1
+  ip netns exec "$ns" iptables -P FORWARD ACCEPT
+  case "$kind" in
+    symmetric|easysym)
+      ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE --random-fully ;;
+    prcone)
+      ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE ;;
+    *)
+      ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE ;;
+  esac
+}
+
+base_setup(){
+  cleanup; sleep 0.2; cleanup; mkdir -p "$LAB"
   for n in srv nat-a nat-b cli-a cli-b; do
     ip netns add "$n"
     ip netns exec "$n" ip link set lo up
   done
   sysctl -q -w net.ipv4.ip_forward=1
-  # 关掉 bridge netfilter，避免桥接流量被 iptables 拦掉
   sysctl -q -w net.bridge.bridge-nf-call-iptables=0 2>/dev/null || true
   sysctl -q -w net.bridge.bridge-nf-call-ip6tables=0 2>/dev/null || true
-
-  # ---- 公网 L2：srv 内建 bridge br0 ----
+  # 公网 bridge 在 srv 里
   ip netns exec srv ip link add br0 type bridge
   ip netns exec srv ip addr add "$SRV_IP/24" dev br0
+  ip netns exec srv ip addr add "$SRV_IP2/24" dev br0
   ip netns exec srv ip link set br0 up
+}
 
-  # srv <-> nat-a（桥接）
+setup_nat(){ # A B
+  local A=$1 B=$2
+  base_setup
+
   ip link add br-sa type veth peer name br-na
   ip link set br-sa netns srv; ip link set br-na netns nat-a
   ip netns exec srv ip link set br-sa master br0; ip netns exec srv ip link set br-sa up
   ip netns exec nat-a ip addr add "$PUB_NET.1/24" dev br-na; ip netns exec nat-a ip link set br-na up
 
-  # srv <-> nat-b（桥接）
   ip link add br-sb type veth peer name br-nb
   ip link set br-sb netns srv; ip link set br-nb netns nat-b
   ip netns exec srv ip link set br-sb master br0; ip netns exec srv ip link set br-sb up
   ip netns exec nat-b ip addr add "$PUB_NET.3/24" dev br-nb; ip netns exec nat-b ip link set br-nb up
 
-  # ---- 两侧 NAT 规则 ----
-  for pair in "nat-a:$A:br-na" "nat-b:$B:br-nb"; do
-    local ns=${pair%%:*}; rest=${pair#*:}; kind=${rest%%:*}; dev=${rest##*:}
-    ip netns exec "$ns" sysctl -q -w net.ipv4.ip_forward=1
-    ip netns exec "$ns" iptables -P FORWARD ACCEPT
-    case "$kind" in
-      symmetric|easysym)
-        ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE --random-fully ;;
-      prcone)
-        ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE
-        # 端口受限：仅允许已建连的回程（conntrack ESTABLISHED）
-        ip netns exec "$ns" iptables -A FORWARD -d 10.211.11.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-        ip netns exec "$ns" iptables -A FORWARD -d 10.212.12.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT ;;
-      *)
-        ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" -j MASQUERADE ;;
-    esac
-  done
+  nat_rule nat-a "$A" br-na
+  nat_rule nat-b "$B" br-nb
 
-  # ---- 内网 ----
   veth nat-a cli-a 10.211.11.1/24 10.211.11.2/24 >/dev/null
   ip netns exec cli-a ip route add default via 10.211.11.1
   veth nat-b cli-b 10.212.12.1/24 10.212.12.2/24 >/dev/null
   ip netns exec cli-b ip route add default via 10.212.12.1
 
-  # ---- 连通性自检 ----
   for c in cli-a cli-b; do
-    if ! ip netns exec "$c" ping -c1 -W2 "$SRV_IP" >/dev/null 2>&1; then
-      bad "$c → srv($SRV_IP) 不通"; return 1
-    fi
+    ip netns exec "$c" ping -c1 -W2 "$SRV_IP" >/dev/null 2>&1 \
+      || { bad "$c → srv 不通"; return 1; }
   done
-  ok "拓扑就绪（A=$A B=$B，公网 $SRV_IP/24 on br0）"
+  ok "NAT 拓扑就绪（A=$A B=$B）"
+}
+
+setup_same_lan(){
+  base_setup
+  ip netns exec srv ip link add br-lan type bridge
+  ip netns exec srv ip addr add 10.211.11.1/24 dev br-lan
+  ip netns exec srv ip link set br-lan up
+  for pair in "cli-a:vla" "cli-b:vl"; do
+    local ns=${pair%%:*} dev=${pair##*:}
+    ip link add "$dev" type veth peer name "${dev}s"
+    ip link set "${dev}s" netns "$ns"
+    ip link set "$dev" netns srv
+    ip netns exec srv ip link set "$dev" master br-lan
+    ip netns exec srv ip link set "$dev" up
+    ip netns exec "$ns" ip link set "${dev}s" up
+  done
+  ip netns exec cli-a ip addr add 10.211.11.2/24 dev vlas
+  ip netns exec cli-b ip addr add 10.211.11.3/24 dev vls
+  ip netns exec cli-a ip route add default via 10.211.11.1
+  ip netns exec cli-b ip route add default via 10.211.11.1
+  # srv 需要在 br-lan 与 br0 之间转发（cli → 会合节点 100.70.0.2）
+  ip netns exec srv sysctl -q -w net.ipv4.ip_forward=1
+  ip netns exec srv iptables -P FORWARD ACCEPT
+  # 会合节点跑在 srv 自身，无需转发；但 STUN 探测要能到 100.70.0.2
+  ip netns exec cli-a ping -c1 -W2 100.70.0.2 >/dev/null 2>&1 \
+    || { bad "cli-a → srv(100.70.0.2) 不通"; return 1; }
+  ip netns exec cli-a ping -c1 -W2 10.211.11.3 >/dev/null 2>&1 \
+    && ok "同 LAN 拓扑就绪（cli-a↔cli-b 直通 10.211.11.0/24）" \
+    || { bad "同 LAN 不通"; return 1; }
+}
+
+start_stun(){
+  ip netns exec srv python3 "$STUN_PY" "$SRV_IP" 3478 "$SRV_IP2" 3478 > "$LAB/stun.log" 2>&1 &
+  sleep 0.8
+}
+
+start_rendezvous(){ # 用 TCP，避免与打洞 UDP 混淆
+  RUST_LOG="$RUST_LOG_LEVEL" ip netns exec srv "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
+    --instance-name rendezvous -l tcp://0.0.0.0:11010 --no-tun --disable-upnp \
+    > "$LAB/rendezvous.log" 2>&1 &
+  # 等待端口真正可连，而不是固定 sleep
+  local i
+  for i in $(seq 1 40); do
+    if ip netns exec srv bash -c "echo > /dev/tcp/$SRV_IP/11010" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  bad "会合节点未就绪（$SRV_IP:11010）"
+  return 1
+}
+
+# 统一的节点启动参数（修掉 nat-lab3 原有的 4 个缺陷）
+# 用数组，避免 $(...) 展开把参数拆散
+node_args(){ # name rpc ipv4 port
+  local name=$1 rpc=$2 ipv4=$3 port=$4
+  ET_ARGS=(
+    --network-name "$NET_NAME" --network-secret "$NET_SECRET"
+    --instance-name "$name"
+    -p "tcp://$SRV_IP:11010"
+    -l "udp://0.0.0.0:$port"
+    --rpc-portal "$rpc"
+    --stun-servers "$SRV_IP:3478" "$SRV_IP2:3478" --stun-servers-v6
+    --disable-ipv6 true --bind-device false
+    --punch-intensity "$PUNCH" --no-tun --disable-upnp
+    --ipv4 "$ipv4"
+  )
+}
+
+start_nodes_nat(){
+  node_args node-a "$RPC_A" 10.126.126.1 22010
+  RUST_LOG="$RUST_LOG_LEVEL" ip netns exec cli-a "$ET_CORE" "${ET_ARGS[@]}" > "$LAB/a.log" 2>&1 &
+  sleep 3
+  node_args node-b "$RPC_B" 10.126.126.2 22020
+  RUST_LOG="$RUST_LOG_LEVEL" ip netns exec cli-b "$ET_CORE" "${ET_ARGS[@]}" > "$LAB/b.log" 2>&1 &
+}
+
+start_nodes_lan(){
+  # 同 LAN：不穿 NAT，验证 Host 候选直连
+  RUST_LOG="$RUST_LOG_LEVEL" ip netns exec cli-a "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
+    --instance-name node-a -p tcp://"$SRV_IP":11010 -l udp://0.0.0.0:22010 \
+    --rpc-portal "$RPC_A" --disable-ipv6 true --bind-device false \
+    --punch-intensity "$PUNCH" --no-tun --disable-upnp --ipv4 10.126.126.1 \
+    > "$LAB/a.log" 2>&1 &
+  sleep 2
+  RUST_LOG="$RUST_LOG_LEVEL" ip netns exec cli-b "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
+    --instance-name node-b -p tcp://"$SRV_IP":11010 -l udp://0.0.0.0:22020 \
+    --rpc-portal "$RPC_B" --disable-ipv6 true --bind-device false \
+    --punch-intensity "$PUNCH" --no-tun --disable-upnp --ipv4 10.126.126.2 \
+    > "$LAB/b.log" 2>&1 &
+}
+
+# 判定：必须 cost=p2p 且 tunnel_proto=udp（TCP 不算打洞成功）
+peer_is_p2p_udp(){ # rpc
+  # 注意：no-tun 模式下对端条目 ipv4 可能为空，不能按 ipv4 过滤。
+  # 只认 cost=p2p 且 tunnel_proto=udp，且排除 Local 自己。
+  ip netns exec cli-a "$ET_CLI" -p "$1" -o json peer list 2>/dev/null | python3 -c '
+import json,sys
+try: peers=json.load(sys.stdin)
+except Exception: sys.exit(1)
+if isinstance(peers,dict): peers=peers.get("peers") or []
+for p in peers if isinstance(peers,list) else []:
+    cost=str(p.get("cost","")).lower()
+    proto=str(p.get("tunnel_proto") or "").lower()
+    if cost=="local": continue
+    if "p2p" in cost and proto=="udp":
+        label = p.get("ipv4") or p.get("id")
+        print(label, "p2p/udp"); sys.exit(0)
+sys.exit(1)
+'
+}
+
+peer_is_reachable(){ # rpc，任意 tunnel 类型都算（同 LAN 用）
+  # 同样不能按 ipv4 过滤（no-tun 下对端 ipv4 为空）。
+  ip netns exec cli-a "$ET_CLI" -p "$1" -o json peer list 2>/dev/null | python3 -c '
+import json,sys
+try: peers=json.load(sys.stdin)
+except Exception: sys.exit(1)
+if isinstance(peers,dict): peers=peers.get("peers") or []
+for p in peers if isinstance(peers,list) else []:
+    cost=str(p.get("cost","")).lower()
+    proto=str(p.get("tunnel_proto") or "").lower()
+    if cost=="local": continue
+    if cost and proto not in ("","-"):
+        label = p.get("ipv4") or p.get("id")
+        print(label, cost + "/" + proto); sys.exit(0)
+sys.exit(1)
+'
+}
+
+wait_for(){ # 判定函数 rpc 秒数 标签
+  local fn=$1 rpc=$2 secs=$3 label=$4
+  local waited=0
+  while [ "$waited" -lt "$secs" ]; do
+    if out=$("$fn" "$rpc" 2>/dev/null); then
+      ok "$label 打通（${waited}s）: $out"; return 0
+    fi
+    sleep 2; waited=$((waited+2))
+  done
+  bad "$label 未打通（超时 ${secs}s）"; return 1
 }
 
 cmd_verify(){
   local kind=${1:-cone}
-  setup "$kind" "$kind" || return 1
-  # 起 STUN（两 socket：同 IP 不同端口，CHANGE-REQUEST 用）
-  ip netns exec srv python3 "$STUN_PY" "$SRV_IP" 3478 "$SRV_IP" 3479 > "$LAB/stun.log" 2>&1 &
-  sleep 1
+  setup_nat "$kind" "$kind" || return 1
+  start_stun
   for p in 9001 9002; do
     ip netns exec srv python3 - "$p" <<'PY' > "$LAB/r$p.txt" 2>&1 &
 import socket,sys
-s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("0.0.0.0",int(sys.argv[1]))); s.settimeout(10)
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("0.0.0.0",int(sys.argv[1]))); s.settimeout(8)
 try: d,a=s.recvfrom(64); print(f"port={a[1]}")
 except Exception: print("TIMEOUT")
 PY
   done
-  sleep 1.5
-  # 同一 socket 打两个不同目的（SAME ip, different port → 触发 APDM）
+  sleep 1.2
   ip netns exec cli-a python3 - <<'PY'
 import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("10.211.11.2",5000))
-s.sendto(b"x",("100.70.0.2",9001)); s.sendto(b"y",("100.70.0.2",9002))
+s.sendto(b"x",("100.70.0.2",9001)); s.sendto(b"y",("100.70.0.4",9002))
 PY
   sleep 2
   local p1 p2
@@ -148,56 +304,75 @@ PY
 }
 
 cmd_p2p(){
-  local A=${1:-cone} B=${2:-symmetric} R=${3:-6}
-  setup "$A" "$B" || { bad "拓扑构建失败"; return 1; }
-  # 同一 STUN 地址（关键！）
-  ip netns exec srv python3 "$STUN_PY" "$SRV_IP" 3478 "$SRV_IP" 3479 > "$LAB/stun.log" 2>&1 &
-  sleep 1
-  # 会合节点
-  ip netns exec srv "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name rendezvous -l udp://"$SRV_IP":11010 --no-tun --disable-upnp \
-    > "$LAB/rendezvous.log" 2>&1 &
-  sleep 2
-  local stun_args="--stun-servers $SRV_IP:3478 $SRV_IP:3479 --stun-servers-v6"
-  ip netns exec cli-a "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name node-a -p udp://"$SRV_IP":11010 -l udp://0.0.0.0:22010 \
-    $stun_args --punch-intensity "$PUNCH" --no-tun --disable-upnp --ipv4 10.126.126.1 \
-    > "$LAB/a.log" 2>&1 &
-  sleep 3
-  ip netns exec cli-b "$ET_CORE" --network-name "$NET_NAME" --network-secret "$NET_SECRET" \
-    --instance-name node-b -p udp://"$SRV_IP":11010 -l udp://0.0.0.0:22020 \
-    $stun_args --punch-intensity "$PUNCH" --no-tun --disable-upnp --ipv4 10.126.126.2 \
-    > "$LAB/b.log" 2>&1 &
+  local A=${1:-cone} B=${2:-symmetric} R=${3:-$CONNECT_TIMEOUT}
+  setup_nat "$A" "$B" || return 1
+  start_stun
+  start_rendezvous
+  log "A=$A  B=$B  punch=$PUNCH"
+  start_nodes_nat
+  wait_for peer_is_p2p_udp "$RPC_A" "$R" "A=$A ↔ B=$B"
+  local rc=$?
+  echo "  日志: $LAB/"
+  return $rc
+}
 
-  log "等待发现 + 打洞（$R 轮 × 8s）"
-  local hit=0
-  for i in $(seq 1 "$R"); do
-    sleep 8
-    local row; row=$(ip netns exec cli-a "$ET_CLI" peer 2>/dev/null | grep -E "10\.126\.126\.2" | head -1)
-    if echo "$row" | grep -q "p2p"; then
-      hit=$((hit+1)); ok "轮 $i: P2P 直连 ✅ $(echo "$row"|awk -F'|' '{gsub(/ /,"",$5);print $5}')ms"
-    elif echo "$row" | grep -qi relay; then warn "轮 $i: relay"
-    else warn "轮 $i: 未连通"; fi
-  done
-  echo "────────────────────────────────────────"
-  echo " 结果: A=$A ↔ B=$B   P2P $hit/$R"
-  grep -oE "negotiated|ConeToCone|SymToSym|SymToCone" "$LAB/a.log" 2>/dev/null | sort -u | head -3
+cmd_same_lan(){
+  local R=${1:-$CONNECT_TIMEOUT}
+  setup_same_lan || return 1
+  start_rendezvous
+  log "同 LAN（无 NAT）：验证 Host 候选直连"
+  start_nodes_lan
+  wait_for peer_is_reachable "$RPC_A" "$R" "同 LAN 直连"
+  local rc=$?
+  echo "  对端地址:"
+  ip netns exec cli-a "$ET_CLI" -p "$RPC_A" -o json peer list 2>/dev/null \
+    | python3 -c 'import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+for p in (d if isinstance(d,list) else []):
+    if p.get("ipv4"): print(f"    {p[\"ipv4\"]:16} cost={p.get(\"cost\")} proto={p.get(\"tunnel_proto\")}")' 2>/dev/null
+  echo "  日志: $LAB/"
+  return $rc
+}
+
+cmd_candidates(){
+  local A=${1:-cone} B=${2:-symmetric}
+  setup_nat "$A" "$B" || return 1
+  start_stun; start_rendezvous
+  log "采集候选（Host / ServerReflexive / Relay）"
+  start_nodes_nat
+  sleep 20
+  echo "=== cli-a 的本地接口（Host 候选来源）==="
+  ip netns exec cli-a ip -4 -o addr show | awk '{print "   ", $2, $4}'
+  echo "=== cli-a 的 STUN 映射（ServerReflexive）==="
+  grep -oE "stun_mapped_addr=[0-9.:]+" "$LAB/a.log" 2>/dev/null | sort -u | head -5 | sed 's/^/    /'
+  echo "=== cli-a 对端的候选（从 OSPF route 取）==="
+  grep -oE 'ipv4_addr: Some\(10\.126\.126\.[0-9]+\)' "$LAB/a.log" 2>/dev/null | sort -u | head | sed 's/^/    /'
+  echo "  日志: $LAB/"
 }
 
 cmd_matrix(){
-  local N=${1:-6}
+  local R=${1:-$CONNECT_TIMEOUT}
+  local pass=0 fail=0 failed=""
   for pair in "cone cone" "cone symmetric" "symmetric symmetric" "easysym easysym"; do
     set -- $pair
-    echo; log "════════ $1 ↔ $2 ════════"
-    cmd_p2p "$1" "$2" "$N"
+    echo; log "════ $1 ↔ $2 ════"
+    if cmd_p2p "$1" "$2" "$R"; then pass=$((pass+1)); else fail=$((fail+1)); failed="$failed $1↔$2"; fi
     cleanup
   done
+  echo
+  log "════ 汇总 ════"
+  echo "  通过 $pass / 失败 $fail"
+  [ -n "$failed" ] && echo "  失败:$failed"
+  [ "$fail" -eq 0 ]
 }
 
 case "${1:-}" in
-  verify)  cmd_verify "${2:-cone}" ;;
-  p2p)     cmd_p2p "${2:-cone}" "${3:-symmetric}" "${4:-6}" ;;
-  matrix)  cmd_matrix "${2:-6}" ;;
-  cleanup) cleanup; ok cleaned ;;
-  *) sed -n '2,26p' "$0" ;;
+  verify)     cmd_verify "${2:-cone}" ;;
+  p2p)        cmd_p2p "${2:-cone}" "${3:-symmetric}" "${4:-$CONNECT_TIMEOUT}" ;;
+  same-lan)   cmd_same_lan "${2:-$CONNECT_TIMEOUT}" ;;
+  candidates) cmd_candidates "${2:-cone}" "${3:-symmetric}" ;;
+  matrix)     cmd_matrix "${2:-$CONNECT_TIMEOUT}" ;;
+  cleanup)    cleanup; ok cleaned ;;
+  *) sed -n '2,34p' "$0" ;;
 esac
