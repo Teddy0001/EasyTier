@@ -124,6 +124,7 @@ fn easy_symmetric_request_to_rpc(request: SendPunchPacketEasySym) -> SendPunchPa
         max_port_num: request.max_port_num,
         is_incremental: request.is_incremental,
         predicted_ports: request.predicted_ports.into_iter().map(u32::from).collect(),
+        advertised_step: request.advertised_step.map(i32::from),
     }
 }
 
@@ -517,6 +518,7 @@ fn easy_symmetric_request_from_rpc(
             .filter_map(|port| u16::try_from(port).ok())
             .filter(|port| *port != 0)
             .collect(),
+        advertised_step: input.advertised_step.and_then(|s| i16::try_from(s).ok()),
     })
 }
 
@@ -877,6 +879,7 @@ mod tests {
             max_port_num: 51,
             is_incremental: true,
             predicted_ports: vec![33001, 33002, 33004],
+            advertised_step: Some(2),
         };
 
         let rpc = easy_symmetric_request_to_rpc(request.clone());
@@ -884,6 +887,8 @@ mod tests {
             SocketAddr::from(rpc.listener_mapped_addr.unwrap()),
             request.listener_mapped_addr
         );
+        // A6: the advertised stride must survive the wire round trip.
+        assert_eq!(rpc.advertised_step, Some(2));
         assert_eq!(
             rpc.public_ips
                 .iter()

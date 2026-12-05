@@ -249,6 +249,15 @@ where
     }
 
     /// Reset the cross-round port learner (network change / reconnect).
+    /// A6: the stride this endpoint has learned for the peer, published so the
+    /// peer can seed its own learner. `None` when the learner is not confident.
+    pub fn predictor_learned_step(&self) -> Option<i16> {
+        self.predictor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .estimate()
+    }
+
     pub fn reset_predictor(&self) {
         self.predictor
             .lock()
@@ -261,13 +270,15 @@ where
         history.clear();
     }
 
-    /// Train the learner with an authoritative stride the peer advertised
-    /// (from its modeled allocation). Wired at the wire boundary and exercised
-    /// by the predictor goldens.
+    /// Train the learner with an authoritative stride the peer advertised.
     ///
-    /// Non-algorithm: P2WLAN never calls this in production either (the peer's
-    /// numeric stride is not carried on the wire); our own learner already
-    /// derives the stride from the peer's base sequence. Governance/② layer.
+    /// A6: the stride travels on the wire as `advertised_step` in
+    /// `SendPunchPacketEasySymRequest`. The consuming side is the *remote*
+    /// server, which turns it into stride-spaced scan candidates
+    /// (`send_punch_packet_easy_sym_inner`); this local setter is the mirror
+    /// image kept for a caller that already holds the peer's stride. Our own
+    /// learner derives it from the observed base sequence
+    /// (`observe_base` + `estimate`), so this is redundant locally today.
     #[allow(dead_code)]
     pub fn observe_advertised_step(&self, step: i16) {
         self.predictor
@@ -451,6 +462,7 @@ where
         tid: u32,
         scan_window: u16,
         predicted_ports: Vec<u16>,
+        advertised_step: Option<i16>,
     ) {
         let Some(inc) = my_nat_info.get_inc_of_easy_sym() else {
             return;
@@ -463,6 +475,9 @@ where
             max_port_num: scan_window as u32,
             is_incremental: inc,
             predicted_ports,
+            // A6: advertise our own learned stride so the peer converges
+            // immediately instead of re-deriving it from the base sequence.
+            advertised_step,
         };
         tracing::debug!(?req, "send punch packet for easy sym start");
         let ret = signaling.send_punch_packet_easy_sym(dst_peer_id, req).await;
@@ -625,6 +640,7 @@ where
                     tid,
                     self.tuning.easy_sym_scan_window,
                     predicted_window.clone(),
+                    self.predictor_learned_step(),
                 ),
             ));
             let ret_socket = self
@@ -713,6 +729,18 @@ where
     }
 
     #[tracing::instrument(ret, skip(self))]
+    /// B5: network-change / reconnect hook for the both-easy-sym client.
+    ///
+    /// This client holds a `ModeledPortPredictor`, but only the sym-to-cone
+    /// client exposed a reset hook, so a stale model could survive a network
+    /// change here. Mirrors `UdpSymToConePunchClient::reset_predictor`.
+    pub fn reset_predictor(&self) {
+        self.predictor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .reset();
+    }
+
     pub async fn do_hole_punching(
         &self,
         dst_peer_id: PeerId,

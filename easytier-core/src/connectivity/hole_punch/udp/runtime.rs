@@ -142,6 +142,9 @@ pub struct SendPunchPacketEasySym {
     pub is_incremental: bool,
     /// Model-predicted candidate ports (ranked). Empty = legacy base+window.
     pub predicted_ports: Vec<u16>,
+    /// A6: the requester's observed allocation stride. `None` = legacy peer
+    /// that did not advertise one; the learner then derives it from bases.
+    pub advertised_step: Option<i16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

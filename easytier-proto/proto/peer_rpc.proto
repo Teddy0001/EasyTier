@@ -257,6 +257,11 @@ message SendPunchPacketEasySymRequest {
   // requester has a trained prediction it sends the exact ranked window here;
   // an older/missing value falls back to the base +/- max_port_num scan.
   repeated uint32 predicted_ports = 7;
+  // A6: the peer's own observed allocation stride, so the requester's port
+  // learner can converge immediately instead of re-deriving it from the base
+  // sequence (ported `observe_advertised_step`). Optional: an older peer omits
+  // it and the learner keeps deriving the stride from observed bases.
+  optional int32 advertised_step = 8;
 }
 
 message SendPunchPacketBothEasySymRequest {

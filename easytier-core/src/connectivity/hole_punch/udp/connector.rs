@@ -658,6 +658,20 @@ where
             super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
         );
         let consumed = recovery.try_consume();
+        // A5: surface an exhausted recovery budget instead of silently
+        // proceeding. P2WLAN returns `GenerationQuotaUnavailable` here
+        // (coordination.rs) so the caller can report "quota exhausted, relay
+        // remains usable" and stop re-signalling a flapping peer. We have the
+        // same budget via `RecoveryEpochState`, but previously only logged it
+        // and carried on, which could keep retrying past the budget.
+        if !reserved || !consumed {
+            tracing::warn!(
+                dst_peer_id = ?dst_peer_id,
+                remaining = recovery.epoch_http_quota_remaining,
+                "hard-hard recovery quota exhausted; skipping this punch round (relay remains usable)"
+            );
+            return None;
+        }
         tracing::debug!(
             dst_peer_id = ?dst_peer_id,
             reserved,
@@ -1289,6 +1303,10 @@ where
             // change / reconnect); drop the stale cross-round learner so the
             // predictor does not carry an obsolete stride.
             data.sym_to_cone_client.reset_predictor();
+            // B5: the both-easy-sym client also holds a predictor; reset it on
+            // the same signal so neither side keeps a stale stride after a
+            // network change.
+            data.both_easy_sym_client.reset_predictor();
         }
 
         if my_nat_type.is_open() {

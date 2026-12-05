@@ -155,22 +155,19 @@ pub struct HardHardSessionRecord {
     pub generated_candidate_count: usize,
     pub signaled_candidate_count: usize,
     pub birthday: bool,
-    /// Socket indices the plan requested. Faithful P2WLAN field; the connector
-    /// currently allocates its socket array per trial, so this is recorded but
-    /// not yet read back.
+    /// Socket indices the plan requested.
     ///
-    /// Non-algorithm: recorded-not-read session-bookkeeping field (governance/②
-    /// layer).
-    #[allow(dead_code)]
+    /// B1: read by `cleanup()` to report how many sockets a retiring session
+    /// frees (`planned_socket_target_combinations`), matching P2WLAN's
+    /// `cleanup.rs` budget accounting.
     pub requested_socket_indices: Vec<usize>,
     pub requested_socket_count: usize,
     pub prediction_window: Vec<SocketAddr>,
-    /// The peer's advertised prediction window. Faithful P2WLAN field; not yet
-    /// consumed by the connector, which uses the local prediction window.
+    /// The peer's advertised prediction window.
     ///
-    /// Non-algorithm: recorded-not-read session-bookkeeping field (governance/②
-    /// layer).
-    #[allow(dead_code)]
+    /// B2: read by `cleanup()` together with `requested_socket_indices` so the
+    /// reclaimed budget reflects how many peer targets the sweep covered
+    /// (P2WLAN's `cleanup.rs` watchdog uses the same pair).
     pub remote_prediction: Vec<SocketAddr>,
     pub fresh_socket: HardHardFreshSocketIdentity,
     pub punch_at_ms: u64,
@@ -278,8 +275,12 @@ pub enum ClaimFailure {
     /// The session could not reserve its generation quota. Faithful P2WLAN
     /// variant; the connector maps it via `ClaimFailure::label` when reported.
     ///
-    /// Non-algorithm: reached only under P2WLAN's generation-quota governance
-    /// (② layer); our recovery epoch path never yields it.
+    /// A5: the recovery-budget exhaustion this variant models is now surfaced
+    /// by `hard_hard_rendezvous` (it checks `reserve_initial_signal_retry` /
+    /// `try_consume` and bails out with a warning, so relay stays usable).
+    /// Our path returns `Option`, so the enum variant itself is not the
+    /// carrier; keep it for a faithful mapping if a `ClaimFailure` is ever
+    /// reported directly.
     #[allow(dead_code)]
     GenerationQuotaUnavailable,
     ClaimUnavailable,
@@ -474,13 +475,43 @@ impl HardHardLedger {
         true
     }
 
-    /// Remove retired/expired sessions.
+    /// Remove retired/expired sessions and report the resource budget that
+    /// their removal frees.
+    ///
+    /// B1/B2: cleanup now consumes the two bookkeeping fields P2WLAN uses for
+    /// exactly this purpose - `requested_socket_indices` (how many sockets the
+    /// plan reserved) and `remote_prediction` (how many peer targets the sweep
+    /// covered). Upstream `cleanup.rs` derives
+    /// `planned_socket_target_combinations` from them to decide how much work
+    /// a retiring session owed; we previously retained the sessions but never
+    /// read those fields, so the reclaimed budget was invisible.
+    ///
+    /// Returns how many sessions were removed.
     pub fn cleanup(&mut self, now_ms: u64) -> usize {
         let before = self.sessions.len();
+        let mut retired_sockets = 0usize;
+        let mut retired_targets = 0usize;
         self.sessions.retain(|record| {
-            record.state != HardHardSessionState::Retiring && !record.is_expired(now_ms)
+            let drop_it =
+                record.state == HardHardSessionState::Retiring || record.is_expired(now_ms);
+            if drop_it {
+                retired_sockets = retired_sockets.saturating_add(record.requested_socket_indices.len());
+                retired_targets = retired_targets.saturating_add(record.remote_prediction.len());
+            }
+            !drop_it
         });
-        before - self.sessions.len()
+        let removed = before - self.sessions.len();
+        if removed > 0 {
+            tracing::debug!(
+                removed,
+                retired_sockets,
+                retired_targets,
+                planned_socket_target_combinations = retired_sockets.saturating_mul(retired_targets),
+                live = self.sessions.len(),
+                "hard-hard ledger cleanup reclaimed session budget"
+            );
+        }
+        removed
     }
 
     /// Build a session record consistent with the handshake inputs.

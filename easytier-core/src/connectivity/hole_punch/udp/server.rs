@@ -212,6 +212,35 @@ where
             anyhow::bail!("send_punch_packet_easy_sym invalid port range");
         }
 
+        // A6: when the requester advertises the stride it observed, prefer the
+        // stride-spaced candidates over the flat window. This is the receiver
+        // side of `observe_advertised_step`: instead of spending the whole
+        // +/- window, walk outwards in multiples of the peer's real stride,
+        // which is what the port model would have derived after a few rounds.
+        // Absent (legacy peer) -> unchanged behaviour below.
+        let stride_ports: Vec<u16> = match request.advertised_step {
+            Some(step) if step.unsigned_abs() > 0 => {
+                let step = i32::from(step);
+                let mut out = Vec::new();
+                out.push(base_port_num as u16);
+                let mut k: i32 = 1;
+                while out.len() < max_port_num as usize && k <= i32::from(max_port_num as u16) {
+                    for mul in [k, -k] {
+                        let cand = base_port_num as i32 + step * mul;
+                        if (1..=u16::MAX as i32).contains(&cand) {
+                            let c = cand as u16;
+                            if !out.contains(&c) {
+                                out.push(c);
+                            }
+                        }
+                    }
+                    k += 1;
+                }
+                out
+            }
+            _ => Vec::new(),
+        };
+
         // Prefer the requester's model-predicted candidate list (ranked) when
         // present; otherwise fall back to the base +/- max_port_num scan. The
         // predicted list already encodes the stride/direction/consumption the
@@ -225,6 +254,13 @@ where
                 "send_punch_packet_easy_sym empty predicted ports"
             );
             ports
+        } else if !stride_ports.is_empty() {
+            tracing::debug!(
+                ?stride_ports,
+                advertised_step = request.advertised_step,
+                "send_punch_packet_easy_sym using advertised-stride candidates"
+            );
+            stride_ports
         } else {
             (port_start..=port_end)
                 .map(|port| port as u16)
@@ -1864,6 +1900,7 @@ mod tests {
                     max_port_num,
                     is_incremental,
                     predicted_ports: Vec::new(),
+                    advertised_step: None,
                 })
                 .await;
             assert_eq!(result.is_ok(), !expected_ports.is_empty());
@@ -1908,6 +1945,7 @@ mod tests {
                 max_port_num: 1,
                 is_incremental: true,
                 predicted_ports: predicted.clone(),
+                advertised_step: None,
             })
             .await
             .unwrap();
@@ -1949,6 +1987,7 @@ mod tests {
                 max_port_num: 50,
                 is_incremental: true,
                 predicted_ports: Vec::new(),
+                advertised_step: None,
             })
             .await
             .unwrap();

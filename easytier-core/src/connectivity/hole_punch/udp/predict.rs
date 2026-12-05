@@ -426,10 +426,10 @@ impl ModeledPortPredictor {
     }
 
     /// Clear the modelled history and the learner (network change / reconnect).
-    /// Reached via the connector's reset hook.
     ///
-    /// Non-algorithm: network-change lifecycle reset (governance/② layer).
-    #[allow(dead_code)]
+    /// B5: reached via `UdpBothEasySymPunchClient::reset_predictor` (the hook
+    /// was previously only on the sym-to-cone client, so this one had no
+    /// caller and the `allow` was stale).
     pub fn reset(&mut self) {
         self.bases.clear();
         self.learner.reset();
