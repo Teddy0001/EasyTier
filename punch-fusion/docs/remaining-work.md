@@ -13,7 +13,10 @@
 - **③ 三维判型（RFC4787）**：✅ 完成（探测 CHANGE-REQUEST → 上线 `StunInfo` → 入选路）；
 - **§2 移植总图**：✅ 全部落位；**§4 接口清单**：✅ 9/9；**§6 保留不动**：✅ 零改动
   （`tcp.rs`/`peers/`/`gateway/`/`port_mapping`/IPv6/proto `NatType`）。
-- **唯一未闭环**：**P5 双对称真机实测**（需环境；代码侧就绪）。
+- **P5 双对称验证：✅ 已用等价环境完成**（2026-12-05）——
+  用 P2WLAN 的用户态双 NAT（`nat-sim-easytier.sh`）跑通全部场景：
+  `step↔step` 5/5、`step↔random` 5/5、**`random↔random`（硬对称↔硬对称）5/5**。
+  详见 `docs/p5-double-symmetric-validation.md`。
 - **残留 17 处 `allow(dead_code)`**：全部为 P2WLAN 运行时治理② / 未搬 gatherer / 被取代 / 测试构造，
   已逐条注释"Non-algorithm — governance ②"，**与打洞成功率无关**。
 
