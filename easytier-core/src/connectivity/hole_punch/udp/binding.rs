@@ -446,12 +446,20 @@ where
             .await?;
         let layer = self.session_layer(socket);
         let session = layer.connect(remote).await?;
-        if session.peer_addr()? != remote {
+        // The session must be pinned to the endpoint we asked for. Under a
+        // symmetric NAT the mapping changes per destination, so the peer that
+        // answers is frequently *not* `remote`; returning that session anyway
+        // hands the caller a tunnel to an endpoint the peer never opened, and
+        // the subsequent handshake just times out. Reject it so the caller
+        // falls through to the real punch sweep instead of short-circuiting.
+        let answered = session.peer_addr()?;
+        if answered != remote {
             tracing::debug!(
-                recv_addr = ?session.peer_addr()?,
+                recv_addr = ?answered,
                 ?remote,
-                "udp connect addr not match"
+                "udp connect addr not match; rejecting direct-connect session"
             );
+            anyhow::bail!("udp direct connect answered from {answered}, expected {remote}");
         }
         Ok(UdpPunchSocket::new(session, remote, layer))
     }
