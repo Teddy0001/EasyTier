@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn easy_symmetric_pair_uses_lower_peer_id_as_initiator() {
+    fn easy_symmetric_pair_is_attempted_from_both_sides() {
         let tasks = collect(
             1,
             NatType::SymmetricEasyInc,
@@ -199,13 +199,16 @@ mod tests {
         );
         assert_eq!(tasks.len(), 1);
 
+        // A1: the higher peer id also produces a task. A one-sided sweep can
+        // never open a symmetric<->symmetric path because only the sender's
+        // NAT creates a mapping.
         let tasks = collect(
             2,
             NatType::SymmetricEasyInc,
             P2pPolicyFlags::default(),
             vec![candidate(1, NatType::SymmetricEasyDec)],
         );
-        assert!(tasks.is_empty());
+        assert_eq!(tasks.len(), 1);
     }
 
     #[test]

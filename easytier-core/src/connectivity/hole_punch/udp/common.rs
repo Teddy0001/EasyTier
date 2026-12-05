@@ -186,16 +186,32 @@ impl UdpNatType {
     pub fn can_punch_hole_as_client(
         &self,
         other: Self,
-        my_peer_id: PeerId,
-        dst_peer_id: PeerId,
+        // A1: peer ids are no longer needed to pick an initiator (both sides
+        // fire), but the parameters stay so callers and the public API are
+        // unchanged.
+        _my_peer_id: PeerId,
+        _dst_peer_id: PeerId,
         disable_sym_hole_punching: bool,
     ) -> bool {
         match self.get_punch_hole_method(other, disable_sym_hole_punching) {
             UdpPunchClientMethod::None => false,
             UdpPunchClientMethod::ConeToCone | UdpPunchClientMethod::SymToCone => true,
-            UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => {
-                my_peer_id < dst_peer_id
-            }
+            // A1: symmetric pairs fire from BOTH sides.
+            //
+            // Upstream EasyTier only let the lower peer id drive
+            // `EasySymToEasySym`/`SymToSym`, because both sides sharing one
+            // RPC-held listener made a two-sided sweep unsafe. That one-sided
+            // design is physically unable to open a symmetric↔symmetric path:
+            // only the sender's NAT gets a mapping, so the peer's inbound
+            // packet is dropped. P2WLAN drives both sides (its initiator and
+            // responder each run `hard_hard_wait_and_sweep`) and relies on a
+            // shared punch instant instead of single-sided ownership.
+            //
+            // We now do the same: both ends may initiate. The punch deduper is
+            // per-process (`Arc<Mutex<..>>`), so two independent peers do not
+            // contend, and A2 aligns the fire instant so the two sweeps are
+            // not simply doubling each other's background noise.
+            UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => true,
         }
     }
 
@@ -206,16 +222,16 @@ impl UdpNatType {
         &self,
         other: Self,
         other_caps: Option<NatCapabilities>,
-        my_peer_id: PeerId,
-        dst_peer_id: PeerId,
+        // A1: see `can_punch_hole_as_client`; kept for API compatibility.
+        _my_peer_id: PeerId,
+        _dst_peer_id: PeerId,
         disable_sym_hole_punching: bool,
     ) -> bool {
         match self.get_punch_hole_method_with_caps(other, other_caps, disable_sym_hole_punching) {
             UdpPunchClientMethod::None => false,
             UdpPunchClientMethod::ConeToCone | UdpPunchClientMethod::SymToCone => true,
-            UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => {
-                my_peer_id < dst_peer_id
-            }
+            // A1: see `can_punch_hole_as_client` above.
+            UdpPunchClientMethod::EasySymToEasySym | UdpPunchClientMethod::SymToSym => true,
         }
     }
 }
@@ -372,12 +388,14 @@ mod tests {
     fn easy_sym_to_easy_sym_uses_lower_peer_id_as_client() {
         let easy_sym = nat(NatType::SymmetricEasyInc);
 
+        // A1: symmetric pairs fire from both sides (the old one-sided rule
+        // could never open a symmetric<->symmetric path).
         assert!(easy_sym.can_punch_hole_as_client(easy_sym, 1, 2, false));
-        assert!(!easy_sym.can_punch_hole_as_client(easy_sym, 2, 1, false));
+        assert!(easy_sym.can_punch_hole_as_client(easy_sym, 2, 1, false));
     }
 
     #[test]
-    fn both_symmetric_combos_use_sym_to_sym_and_lower_peer_id() {
+    fn both_symmetric_combos_use_sym_to_sym_and_both_sides_fire() {
         let hard_sym = nat(NatType::Symmetric);
         let easy_inc = nat(NatType::SymmetricEasyInc);
         let easy_dec = nat(NatType::SymmetricEasyDec);
@@ -396,10 +414,11 @@ mod tests {
             UdpPunchClientMethod::SymToSym
         );
 
-        // Only the lower peer id initiates, so both sides do not drive the
-        // shared listener at once.
+        // A1: both sides now initiate. A symmetric<->symmetric punch is
+        // physically impossible with a single sender because only that
+        // sender's NAT opens a mapping; the peer's inbound is dropped.
         assert!(hard_sym.can_punch_hole_as_client(hard_sym, 7, 9, false));
-        assert!(!hard_sym.can_punch_hole_as_client(hard_sym, 9, 7, false));
+        assert!(hard_sym.can_punch_hole_as_client(hard_sym, 9, 7, false));
     }
 
     #[test]

@@ -756,8 +756,16 @@ where
         // mapping. Each side opens a large socket array and sends to a wide
         // random set of the peer's ports (the same bounded birthday sweep the
         // SymToCone client already runs when the peer is hard-symmetric).
-        // Only the lower peer id runs the task, so the shared RPC-held listener
-        // is not driven from both sides at once.
+        //
+        // A1: **both** ends now run this task. Upstream only let the lower
+        // peer id initiate (to avoid driving the shared RPC-held listener from
+        // both sides), but a one-sided symmetric sweep is physically unable to
+        // succeed: only the sender's NAT opens a mapping, so the peer's reply
+        // is dropped. P2WLAN drives initiator and responder concurrently and
+        // aligns them on a shared punch instant; we keep that shape and rely
+        // on A2's epoch exchange to keep the two sweeps from being pure noise.
+        // The punch deduper is per-process, so two independent peers cannot
+        // contend through it.
         //
         // The schedule (per-round sweep interval, sweep deadline and target
         // budget) comes from the ported Hard↔Hard rendezvous plan so the
@@ -795,7 +803,63 @@ where
                     reason = deferred.reason.label(),
                     "hard-hard punch deferred behind active session"
                 );
-                return Ok(());
+                // A3: wait for the blocking owner to clear instead of dropping
+                // the attempt outright. Upstream EasyTier simply returned here,
+                // which turned a transient overlap into a lost punch round.
+                // P2WLAN's `wait_for_hard_hard_claim_retry` does the same two
+                // things we do below: a real "wait for cancelled-owner release"
+                // barrier when the previous owner is being torn down, and a
+                // bounded sleep otherwise, then the caller retries.
+                let retry_delay = std::time::Duration::from_millis(
+                    super::hard_hard::HARD_HARD_PUNCH_LEAD
+                        .as_millis()
+                        .min(1_500) as u64,
+                );
+                if deferred.reason == super::dedup::PunchClaimDeferredReason::CancelledOwnerCleanup
+                {
+                    self.punch_dedup
+                        .wait_for_cancelled_owner_release(
+                            &task_info.dst_peer_id.to_string(),
+                            deferred.active_session_id,
+                            retry_delay,
+                        )
+                        .await;
+                } else {
+                    crate::foundation::time::sleep(retry_delay).await;
+                }
+                // Re-claim once after the wait. If it is still deferred the
+                // peer already owns a higher-priority/active session, so this
+                // task yields as before.
+                let now_ms = monotonic_now_ms();
+                match self.punch_dedup.claim_with_rendezvous(
+                    &task_info.dst_peer_id.to_string(),
+                    1,
+                    1,
+                    1,
+                    super::dedup::PUNCH_PRIORITY_HARD_HARD,
+                    None,
+                    Some(
+                        now_ms.saturating_add(
+                            super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64,
+                        ),
+                    ),
+                    now_ms,
+                ) {
+                    super::dedup::RendezvousPunchClaim::Claimed(permit) => {
+                        tracing::debug!(
+                            dst_peer_id = ?task_info.dst_peer_id,
+                            "hard-hard punch re-claimed after deferred wait"
+                        );
+                        permit
+                    }
+                    _ => {
+                        tracing::debug!(
+                            dst_peer_id = ?task_info.dst_peer_id,
+                            "hard-hard punch still deferred after wait; yielding"
+                        );
+                        return Ok(());
+                    }
+                }
             }
             super::dedup::RendezvousPunchClaim::RejectedStalePeerSession => {
                 tracing::debug!(

@@ -423,11 +423,10 @@ impl PunchAttemptDeduplicator {
 
     /// Observe the exact cancelled owner until its last reference is released.
     ///
-    /// The connector relies on the permit's `Drop` for owner release, so this
-    /// explicit wait has no caller yet; kept as a faithful port.
-    ///
-    /// Non-algorithm: P2WLAN session-lifecycle governance (② layer).
-    #[allow(dead_code)]
+    /// A3: called by `sym_to_sym` when a claim is deferred with
+    /// `CancelledOwnerCleanup`, mirroring P2WLAN's
+    /// `wait_for_hard_hard_claim_retry`. Waiting for the real release beats a
+    /// blind sleep because the retry then has a chance to win the claim.
     pub async fn wait_for_cancelled_owner_release(
         &self,
         peer_id: &str,
