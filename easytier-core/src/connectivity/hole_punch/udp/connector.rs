@@ -45,6 +45,10 @@ struct SignalingHandshakeTransport<S> {
     /// Uses `atomic_shim::AtomicU64` so the 32-bit targets (mips/mipsel)
     /// without native 64-bit atomics still build (same as the rest of the crate).
     requested_deadline_ms: AtomicU64,
+    /// B2: candidates the responder advertised in its latest answer. Read back
+    /// after the handshake so the session records the peer targets its sweep
+    /// must cover (ported P2WLAN `agreement.rs` `remote_prediction`).
+    last_remote_candidates: std::sync::Mutex<Vec<std::net::SocketAddr>>,
 }
 
 #[async_trait::async_trait]
@@ -76,7 +80,32 @@ where
             );
             return None;
         }
+        // B2: remember the responder's own candidates so the session can record
+        // how many peer endpoints the sweep must cover. Ignore an empty list
+        // (legacy peer / no mapping yet) rather than clearing a previous one.
+        if !response.candidates.is_empty() {
+            let mut slot = self
+                .last_remote_candidates
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *slot = response.candidates.clone();
+        }
         Some(response.token).filter(|token| !token.is_empty())
+    }
+}
+
+impl<S> SignalingHandshakeTransport<S> {
+    /// Take the responder candidates seen in the latest answer (B2).
+    ///
+    /// Returns the most recent non-empty list the responder advertised; empty
+    /// when the peer is legacy or had no STUN mapping yet, in which case the
+    /// session keeps a zero `remote_prediction`.
+    fn take_remote_candidates(&self) -> Vec<std::net::SocketAddr> {
+        let mut slot = self
+            .last_remote_candidates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *slot)
     }
 }
 
@@ -89,12 +118,14 @@ fn monotonic_now_ms() -> u64 {
 }
 
 /// Outcome of the Hard↔Hard rendezvous exchange at the start of `sym_to_sym`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum HardHardRendezvous {
     /// The peer answered and both sides agreed a start.
     Agreed {
         strategy: super::HardHardProbeStrategy,
         start_at_ms: u64,
+        /// B2: the peer's advertised candidates (empty on a legacy peer).
+        remote_candidates: Vec<std::net::SocketAddr>,
     },
     /// The peer is absent, unsupported, or declined.
     Declined,
@@ -189,6 +220,12 @@ where
     /// Global punch-session dedup table: one active session per peer, with
     /// priority/epoch/generation preemption and first-send protection.
     punch_dedup: super::dedup::PunchAttemptDeduplicator,
+    /// A5: per-peer recovery-epoch budget. Persisted across rounds so an
+    /// exhausted HTTP-command quota actually stops re-signalling a flapping
+    /// peer (P2WLAN `RecoveryEpochState`). Rebuilt per round, the budget could
+    /// never run out and the exhaustion branch was dead code.
+    recovery_epochs:
+        std::sync::Mutex<std::collections::HashMap<PeerId, super::hard_hard::RecoveryEpochState>>,
     try_cone_before_sym: Arc<AtomicBool>,
     tuning: PunchTuning,
     /// C1: last observed uplink class. A change (Wi-Fi <-> cellular <->
@@ -217,6 +254,7 @@ where
             blacklist: UdpHolePunchBlacklist::new(),
             hard_hard_ledger: Mutex::new(super::hard_hard::HardHardLedger::new()),
             punch_dedup: super::dedup::PunchAttemptDeduplicator::new(),
+            recovery_epochs: std::sync::Mutex::new(std::collections::HashMap::new()),
             try_cone_before_sym: Arc::new(AtomicBool::new(
                 parts.try_cone_before_sym.load(Ordering::Relaxed),
             )),
@@ -545,12 +583,14 @@ where
                 monotonic_now_ms()
                     .saturating_add(super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64),
             ),
+            last_remote_candidates: std::sync::Mutex::new(Vec::new()),
         };
         let now_ms = monotonic_now_ms();
         match initiator.run(&transport, now_ms).await {
             Ok(start) => HardHardRendezvous::Agreed {
                 strategy: start.strategy,
                 start_at_ms: start.start_at_ms,
+                remote_candidates: transport.take_remote_candidates(),
             },
             Err(reason) => {
                 tracing::debug!(dst_peer_id = ?dst_peer_id, reason = reason.label(), "hard-hard handshake declined");
@@ -617,6 +657,7 @@ where
         strategy: super::HardHardProbeStrategy,
         start_at_ms: u64,
         now_ms: u64,
+        remote_candidates: &[std::net::SocketAddr],
     ) -> Option<super::hard_hard::HardHardSessionRecord> {
         use super::hard_hard::{
             HardHardAgreedPlan, HardHardCoordinatedPlan, HardHardFreshSocketIdentity,
@@ -674,32 +715,60 @@ where
         // A recovery epoch guards the initial HH2 publication retry against a
         // shared budget, so a flapping peer cannot re-signal unboundedly (ported
         // `RecoveryEpochState`).
-        let mut recovery = super::hard_hard::RecoveryEpochState::new(
-            super::hard_hard::RecoveryEpochIdentity {
-                epoch: 1,
-                network_generation: 1,
-                allocation_id: 1,
-            },
-            1,
-            super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS + 6,
-        );
-        let expected = recovery.identity;
-        let reserved = recovery.reserve_initial_signal_retry(
-            expected,
-            super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
-            super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
-        );
-        let consumed = recovery.try_consume();
+        //
+        // A5: this state MUST live across rounds. Rebuilding it per round
+        // starts the budget fresh every time, so the exhaustion branch below
+        // could never fire and the "stop re-signalling a flapping peer"
+        // guarantee was a no-op.
+        let (reserved, consumed, remaining) = {
+            let mut epochs = self
+                .recovery_epochs
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now_ms = monotonic_now_ms();
+            let state = epochs.entry(dst_peer_id).or_insert_with(|| {
+                super::hard_hard::RecoveryEpochState::new_at(
+                    super::hard_hard::RecoveryEpochIdentity {
+                        epoch: 1,
+                        network_generation: 1,
+                        allocation_id: 1,
+                    },
+                    1,
+                    super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS + 6,
+                    now_ms,
+                )
+            });
+            // A5: an exhausted epoch is not frozen forever. Once it is older
+            // than the rotation window it starts over, so a peer that recovers
+            // (or was only briefly flapping) is retried instead of being
+            // silenced for the whole process lifetime.
+            if state.epoch_http_quota_remaining <= super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS
+                && state.is_stale(now_ms)
+            {
+                tracing::debug!(
+                    dst_peer_id = ?dst_peer_id,
+                    epoch = state.identity.epoch,
+                    "hard-hard recovery epoch aged out; rotating to a fresh budget"
+                );
+                state.rotate(now_ms);
+            }
+            let expected = state.identity;
+            let reserved = state.reserve_initial_signal_retry(
+                expected,
+                super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
+                super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS,
+            );
+            let consumed = state.try_consume();
+            (reserved, consumed, state.epoch_http_quota_remaining)
+        };
         // A5: surface an exhausted recovery budget instead of silently
         // proceeding. P2WLAN returns `GenerationQuotaUnavailable` here
         // (coordination.rs) so the caller can report "quota exhausted, relay
-        // remains usable" and stop re-signalling a flapping peer. We have the
-        // same budget via `RecoveryEpochState`, but previously only logged it
-        // and carried on, which could keep retrying past the budget.
+        // remains usable" and stop re-signalling a flapping peer.
         if !reserved || !consumed {
             tracing::warn!(
                 dst_peer_id = ?dst_peer_id,
-                remaining = recovery.epoch_http_quota_remaining,
+                remaining,
                 "hard-hard recovery quota exhausted; skipping this punch round (relay remains usable)"
             );
             return None;
@@ -708,7 +777,7 @@ where
             dst_peer_id = ?dst_peer_id,
             reserved,
             consumed,
-            remaining = recovery.epoch_http_quota_remaining,
+            remaining,
             "hard-hard recovery epoch quota"
         );
         // A4: pick the role by peer id instead of hard-coding Initiator.
@@ -739,6 +808,20 @@ where
             start_at_ms,
             now_ms.saturating_add(super::hard_hard::HARD_HARD_SESSION_TTL.as_millis() as u64),
         );
+        // B1/B2: record what this session actually owns so `cleanup()` can
+        // report the reclaimed budget. `requested_socket_indices` is the socket
+        // array this endpoint will drive (`hard_sym_socket_count`, falling back
+        // to the offer's socket count) and `remote_prediction` is the peer
+        // candidate list the responder advertised. Both were previously left
+        // empty, which made the cleanup accounting a permanent no-op.
+        let mut record = record;
+        let socket_count = self
+            .tuning
+            .hard_sym_socket_count
+            .max(usize::from(offer.socket_count));
+        record.requested_socket_indices = (0..socket_count).collect();
+        record.requested_socket_count = socket_count;
+        record.remote_prediction = remote_candidates.to_vec();
         // A late response whose identity no longer matches this socket must be
         // rejected; log the fence decision (ported `identity_is_current`).
         tracing::debug!(
@@ -949,11 +1032,13 @@ where
             HardHardRendezvous::Agreed {
                 strategy,
                 start_at_ms,
+                remote_candidates,
             } => {
                 tracing::debug!(
                     dst_peer_id = ?task_info.dst_peer_id,
                     ?strategy,
                     start_at_ms,
+                    remote_candidates = remote_candidates.len(),
                     "hard-hard rendezvous agreed; claiming session"
                 );
                 agreed_start_at_ms = Some(start_at_ms);
@@ -966,6 +1051,7 @@ where
                     strategy,
                     start_at_ms,
                     now_ms,
+                    &remote_candidates,
                 ) {
                     // Use the four-fence admission before the synchronized send:
                     // plan present, not already direct, punch window usable.

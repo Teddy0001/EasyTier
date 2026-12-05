@@ -178,6 +178,12 @@ pub struct ExchangeHardHardPlanResponse {
     /// initiator can verify it is within tolerance (ported
     /// `response_deadline_matches`). Absent on legacy peers.
     pub epoch_ms: Option<u64>,
+    /// B2: the responder's own offered candidates (Host + server-reflexive),
+    /// ordered by pair priority. The initiator records these as the session's
+    /// `remote_prediction` so cleanup can account for the peer targets a
+    /// retiring sweep actually covered (ported P2WLAN `agreement.rs`
+    /// `remote_prediction`). Empty on legacy peers.
+    pub candidates: Vec<std::net::SocketAddr>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

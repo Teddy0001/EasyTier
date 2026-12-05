@@ -528,6 +528,7 @@ where
             return Ok(ExchangeHardHardPlanResponse {
                 token: String::new(),
                 epoch_ms: request.epoch_ms,
+                candidates: Vec::new(),
             });
         }
         let answer = crate::connectivity::hole_punch::udp::hard_hard_respond(
@@ -538,11 +539,29 @@ where
             now_ms,
             &[],
         );
+        // B2: advertise our own candidate window in the answer so the initiator
+        // can record how many peer endpoints its sweep must cover. This is the
+        // responder-side half of P2WLAN's `agreement.rs` `remote_prediction`
+        // (the initiator stores what we return here). An empty list (no STUN
+        // mapping yet) simply leaves the initiator's accounting at zero, which
+        // is the pre-B2 behaviour.
+        let candidates = match self.stun.get_udp_port_mapping(0).await {
+            Ok(mapped) => {
+                let mut out = Vec::new();
+                for ip in crate::connectivity::hole_punch::udp::local_ipv4_interfaces() {
+                    out.push(std::net::SocketAddr::new(ip, mapped.port()));
+                }
+                out.push(mapped);
+                out
+            }
+            Err(_) => Vec::new(),
+        };
         Ok(ExchangeHardHardPlanResponse {
             token: answer.unwrap_or_default(),
             // Echo the requester's deadline so it can verify tolerance
             // (ported `response_deadline_matches`).
             epoch_ms: request.epoch_ms,
+            candidates,
         })
     }
 }

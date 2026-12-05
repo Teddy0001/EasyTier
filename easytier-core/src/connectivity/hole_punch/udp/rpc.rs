@@ -155,6 +155,13 @@ fn exchange_hard_hard_plan_response_from_rpc(
     crate::connectivity::hole_punch::udp::ExchangeHardHardPlanResponse {
         token: response.token,
         epoch_ms: response.epoch_ms,
+        // B2: legacy peers omit this repeated field, decoding as empty, which
+        // keeps the pre-B2 behaviour (cleanup reports zero retired targets).
+        candidates: response
+            .candidates
+            .into_iter()
+            .map(std::net::SocketAddr::from)
+            .collect(),
     }
 }
 
@@ -173,6 +180,11 @@ fn exchange_hard_hard_plan_response_to_rpc(
     ExchangeHardHardPlanResponse {
         token: response.token,
         epoch_ms: response.epoch_ms,
+        candidates: response
+            .candidates
+            .into_iter()
+            .map(|addr| addr.into())
+            .collect(),
     }
 }
 
@@ -928,14 +940,36 @@ mod tests {
         let request = CoreExchangeHardHardPlanResponse {
             token: "hh2:AAAA".to_string(),
             epoch_ms: Some(1_700_000_000),
+            candidates: vec![
+                "198.51.100.7:40001".parse().unwrap(),
+                "192.168.1.9:40001".parse().unwrap(),
+            ],
         };
+        let encoded = exchange_hard_hard_plan_response_to_rpc(request.clone());
         assert_eq!(
-            exchange_hard_hard_plan_response_to_rpc(request.clone()),
+            encoded,
             ExchangeHardHardPlanResponse {
                 token: "hh2:AAAA".to_string(),
                 epoch_ms: Some(1_700_000_000),
+                candidates: vec![
+                    std::net::SocketAddr::from(([198, 51, 100, 7], 40001)).into(),
+                    std::net::SocketAddr::from(([192, 168, 1, 9], 40001)).into(),
+                ],
             }
         );
+        // B2: the responder candidates survive a full proto round trip.
+        assert_eq!(exchange_hard_hard_plan_response_from_rpc(encoded), request);
+
+        // A legacy peer omits `candidates`; decoding must still succeed and
+        // leave the list empty (pre-B2 behaviour).
+        let legacy = ExchangeHardHardPlanResponse {
+            token: "hh2:AAAA".to_string(),
+            epoch_ms: Some(1_700_000_000),
+            candidates: Vec::new(),
+        };
+        let decoded = exchange_hard_hard_plan_response_from_rpc(legacy);
+        assert!(decoded.candidates.is_empty());
+        assert_eq!(decoded.token, "hh2:AAAA");
 
         let inbound = ExchangeHardHardPlanRequest {
             token: "hh1:i:deadbeef:1:2:3:4".to_string(),

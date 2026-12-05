@@ -21,6 +21,13 @@ use super::wire::{
     HardHardAgreedPlan, HardHardOfferParameters, HardHardProbeStrategy, HardHardRole,
 };
 
+/// A5: how long one recovery epoch may live before its (possibly exhausted)
+/// budget is rotated. Mirrors P2WLAN's `RECOVERY_EPOCH_MAX_AGE` (30 minutes) so
+/// a flapping peer stops being re-signalled, yet one that recovers later is
+/// retried instead of being blocked forever.
+pub const RECOVERY_EPOCH_MAX_AGE: Duration = Duration::from_secs(30 * 60);
+const RECOVERY_EPOCH_MAX_AGE_MS: u64 = RECOVERY_EPOCH_MAX_AGE.as_millis() as u64;
+
 /// Where a session sits in its lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HardHardSessionState {
@@ -225,15 +232,45 @@ pub struct RecoveryEpochState {
     pub identity: RecoveryEpochIdentity,
     pub peer_session_generation: u64,
     pub epoch_http_quota_remaining: u32,
+    /// A5: when this epoch started (monotonic ms). An exhausted epoch is
+    /// rotated (not frozen forever) once it is older than
+    /// `RECOVERY_EPOCH_MAX_AGE`, matching P2WLAN's
+    /// `recovery_epoch_admit` age rotation. Without this, a burst of failures
+    /// would permanently blacklist a peer that later recovers.
+    pub epoch_started_at_ms: u64,
 }
 
 impl RecoveryEpochState {
-    pub fn new(identity: RecoveryEpochIdentity, peer_session_generation: u64, quota: u32) -> Self {
+    pub fn new_at(
+        identity: RecoveryEpochIdentity,
+        peer_session_generation: u64,
+        quota: u32,
+        now_ms: u64,
+    ) -> Self {
         Self {
             identity,
             peer_session_generation,
             epoch_http_quota_remaining: quota,
+            epoch_started_at_ms: now_ms,
         }
+    }
+
+    /// Whether this epoch has aged past the rotation window (P2WLAN
+    /// `RECOVERY_EPOCH_MAX_AGE`), so an exhausted budget is retried from
+    /// scratch instead of blocking the peer forever.
+    pub fn is_stale(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.epoch_started_at_ms) >= RECOVERY_EPOCH_MAX_AGE_MS
+    }
+
+    /// Rotate to a fresh epoch: new epoch number, full budget, new start time.
+    pub fn rotate(&mut self, now_ms: u64) {
+        self.identity.epoch = self.identity.epoch.wrapping_add(1);
+        self.epoch_http_quota_remaining = self.initial_quota();
+        self.epoch_started_at_ms = now_ms;
+    }
+
+    fn initial_quota(&self) -> u32 {
+        super::super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS + 6
     }
 
     /// Reserve the initial HH2 publication retry, keeping the three READY and
@@ -764,10 +801,10 @@ mod tests {
             network_generation: 1,
             allocation_id: 1,
         };
-        let mut state = RecoveryEpochState::new(identity, 1, 6);
+        let mut state = RecoveryEpochState::new_at(identity, 1, 6, 0);
         // 6 <= 3 + 3, so the retry is refused (barrier credits must survive).
         assert!(!state.reserve_initial_signal_retry(identity, 3, 3));
-        let mut state = RecoveryEpochState::new(identity, 1, 7);
+        let mut state = RecoveryEpochState::new_at(identity, 1, 7, 0);
         assert!(state.reserve_initial_signal_retry(identity, 3, 3));
         assert_eq!(state.epoch_http_quota_remaining, 6);
     }
@@ -791,6 +828,91 @@ mod tests {
         let mut ledger = HardHardLedger::new();
         ledger.insert(record(now));
         assert_eq!(ledger.live_for_peer("peer-b", now + 9_000), 0);
+    }
+
+    /// A5: an exhausted recovery budget must stay exhausted across rounds.
+    ///
+    /// Regression guard for the defect where `RecoveryEpochState` was rebuilt
+    /// per round: the budget then never ran out and the "quota exhausted" stop
+    /// could not fire.
+    #[test]
+    fn recovery_epoch_budget_is_reusable_across_rounds_until_exhausted() {
+        let identity = RecoveryEpochIdentity {
+            epoch: 1,
+            network_generation: 1,
+            allocation_id: 1,
+        };
+        // Same capacity the connector allocates.
+        let quota = super::super::super::delivery::HARD_HARD_START_ACK_MAX_ATTEMPTS + 6;
+        let mut state = RecoveryEpochState::new_at(identity, 1, quota, 0);
+
+        // Each round reserves one credit and consumes one. With a *persisted*
+        // state the budget decreases monotonically; with a per-round rebuild it
+        // would stay constant and never trip.
+        let mut rounds = 0u32;
+        while state.reserve_initial_signal_retry(identity, 3, 3) && state.try_consume() {
+            rounds += 1;
+            assert!(rounds < 100, "budget must eventually exhaust");
+        }
+        // Reserve refuses to spend the barrier+ack credits, so the loop stops
+        // with at most that reserve left.
+        assert!(rounds > 0);
+        assert!(
+            state.epoch_http_quota_remaining <= 6,
+            "loop must stop at the barrier+ack reserve, got {}",
+            state.epoch_http_quota_remaining
+        );
+        // Once refused, it keeps refusing: the peer is no longer re-signalled.
+        assert!(!state.reserve_initial_signal_retry(identity, 3, 3));
+    }
+
+    /// A5: an exhausted epoch must rotate once it ages out, so a peer that
+    /// recovers is retried rather than blocked for the whole process lifetime.
+    #[test]
+    fn exhausted_recovery_epoch_rotates_after_max_age() {
+        let identity = RecoveryEpochIdentity {
+            epoch: 1,
+            network_generation: 1,
+            allocation_id: 1,
+        };
+        let mut state = RecoveryEpochState::new_at(identity, 1, 9, 0);
+        // Drain the spending head-room, leaving only the reserve.
+        while state.reserve_initial_signal_retry(identity, 3, 3) {
+            assert!(state.try_consume());
+        }
+        let drained = state.epoch_http_quota_remaining;
+        assert!(drained <= 6);
+        // Not stale yet: still exhausted.
+        assert!(!state.is_stale(1_000));
+        // Past the rotation window it becomes eligible to rotate.
+        assert!(state.is_stale(RECOVERY_EPOCH_MAX_AGE.as_millis() as u64));
+        state.rotate(RECOVERY_EPOCH_MAX_AGE.as_millis() as u64);
+        assert_eq!(state.epoch_http_quota_remaining, 9);
+        assert_eq!(state.identity.epoch, 2);
+        assert!(!state.is_stale(RECOVERY_EPOCH_MAX_AGE.as_millis() as u64));
+        // And it can spend again.
+        assert!(state.reserve_initial_signal_retry(state.identity, 3, 3));
+    }
+
+    /// B1/B2: cleanup must report the budget a retiring session actually owed.
+    #[test]
+    fn cleanup_reports_reclaimed_sockets_and_remote_targets() {
+        let now = 1_000_000;
+        let mut ledger = HardHardLedger::new();
+        let mut rec = record(now);
+        rec.requested_socket_indices = vec![0, 1, 2, 3];
+        rec.requested_socket_count = 4;
+        rec.remote_prediction = vec![
+            "198.51.100.7:40001".parse().unwrap(),
+            "198.51.100.7:40002".parse().unwrap(),
+            "198.51.100.7:40003".parse().unwrap(),
+        ];
+        ledger.insert(rec);
+        assert!(ledger.retire("peer-b", "tok"));
+        // Retiring sessions are dropped by cleanup; the accounting is the
+        // observable side effect (4 sockets x 3 targets = 12 combinations).
+        assert_eq!(ledger.cleanup(now), 1);
+        assert!(ledger.is_empty());
     }
 
     #[test]

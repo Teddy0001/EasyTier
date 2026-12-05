@@ -321,6 +321,12 @@ message ExchangeHardHardPlanResponse {
   // The initiator checks it is within tolerance of what it computed
   // (ported `response_deadline_matches`); absent on legacy peers.
   optional uint64 epoch_ms = 2;
+  // B2: the responder's own offered candidates (Host + server-reflexive),
+  // ordered by pair priority. The initiator stores them as the session's
+  // `remote_prediction` so cleanup can account for the targets a retiring
+  // sweep actually covered (ported P2WLAN `agreement.rs` remote_prediction).
+  // Empty on legacy peers, which keeps the pre-B2 behaviour.
+  repeated common.SocketAddr candidates = 3;
 }
 
 message TcpHolePunchRequest { common.SocketAddr connector_mapped_addr = 1; }
