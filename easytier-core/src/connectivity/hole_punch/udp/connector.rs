@@ -567,8 +567,9 @@ where
         &self,
         mapped: Option<std::net::SocketAddr>,
     ) -> Vec<std::net::SocketAddr> {
-        use super::hard_hard::candidates::{Candidate, CandidateKind, order_and_dedup,
-            targets_from_ports};
+        use super::hard_hard::candidates::{
+            Candidate, CandidateKind, order_and_dedup, targets_from_ports,
+        };
         // C2: offer three candidate kinds instead of only the STUN mapping:
         //   * ServerReflexive - the observed public endpoint (always)
         //   * Host            - local interface IPs on the anchor port, so an
@@ -902,7 +903,7 @@ where
                     None,
                     Some(
                         now_ms.saturating_add(
-                            super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64,
+                            super::hard_hard::HARD_HARD_PUNCH_LEAD.as_millis() as u64
                         ),
                     ),
                     now_ms,

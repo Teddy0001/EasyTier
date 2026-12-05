@@ -495,7 +495,8 @@ impl HardHardLedger {
             let drop_it =
                 record.state == HardHardSessionState::Retiring || record.is_expired(now_ms);
             if drop_it {
-                retired_sockets = retired_sockets.saturating_add(record.requested_socket_indices.len());
+                retired_sockets =
+                    retired_sockets.saturating_add(record.requested_socket_indices.len());
                 retired_targets = retired_targets.saturating_add(record.remote_prediction.len());
             }
             !drop_it
@@ -506,7 +507,8 @@ impl HardHardLedger {
                 removed,
                 retired_sockets,
                 retired_targets,
-                planned_socket_target_combinations = retired_sockets.saturating_mul(retired_targets),
+                planned_socket_target_combinations =
+                    retired_sockets.saturating_mul(retired_targets),
                 live = self.sessions.len(),
                 "hard-hard ledger cleanup reclaimed session budget"
             );
