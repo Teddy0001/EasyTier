@@ -117,19 +117,41 @@ nat_rule(){ # ns kind dev
       ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
         -j MASQUERADE ;;
     *)
-      # cone：普通 MASQUERADE —— 这正是真实家用路由器的行为。
-      # conntrack 对同一内部 (ip,port) 的同一目的保持同一公网映射，
-      # 不同内部端口得到不同公网端口（这就是 RFC 4787 的 EIM 定义：
-      # 映射只由内部 (ip,port) 决定，与目的无关）。
-      # 不要尝试用 SNAT --to-source 固定到单端口：那样会让同一 NAT 下的
-      # 多个并发 socket 抢占同一个公网端口，转发直接失效。
-      ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
-        -j MASQUERADE ;;
+      # cone = 真 EIM：映射只由「内部 IP」决定，同一客户端的所有 socket
+      # 复用同一个公网端口（RFC 4787 EIM）。
+      #
+      # 为什么不用 iptables 的 MASQUERADE：conntrack 的映射键是
+      # (src_ip, src_port, dst)，因此同一客户端的 listener 与 client socket
+      # 会得到**不同**公网端口，对端按 listener 地址回包就到不了 client
+      # socket，打洞必失败——这与真实 cone NAT 行为不符。
+      #
+      # nftables 的 `snat to <ip>:<port>` 可以按源 IP 固定映射端口，正好
+      # 复现 EIM。每侧只用一个端口，因此要确保该端口不与并发流冲突：
+      # 我们用两侧互不相同的固定端口（A:30000 / B:40000）。
+      local base
+      [ "$ns" = nat-a ] && base=30000 || base=40000
+      ip netns exec "$ns" nft add table ip eim 2>/dev/null || true
+      ip netns exec "$ns" nft flush table ip eim 2>/dev/null || true
+      ip netns exec "$ns" nft add chain ip eim post \
+        "{ type nat hook postrouting priority 100 ; }" 2>/dev/null || true
+      # 注意 nft 语法：`udp ip saddr ...` 是错的，必须写 `ip protocol udp ip saddr ...`
+      # 每侧只为自己那边的客户端建 EIM 映射（A: 10.211.11.2, B: 10.212.12.2）
+      local cli_ip pub_ip
+      if [ "$ns" = nat-a ]; then cli_ip=10.211.11.2; pub_ip="$PUB_NET.1"
+      else cli_ip=10.212.12.2; pub_ip="$PUB_NET.3"; fi
+      ip netns exec "$ns" nft add rule ip eim post \
+        ip protocol udp ip saddr "$cli_ip" oifname "$dev" counter snat to "$pub_ip:$base" \
+        || { bad "nft snat 规则添加失败 ($ns)"; return 1; }
+      ip netns exec "$ns" nft add rule ip eim post \
+        ip protocol udp oifname "$dev" masquerade \
+        || { bad "nft masquerade 兜底失败"; return 1; } ;;
   esac
-  # TCP（控制面/会合）与 ICMP（连通性自检）走普通 MASQUERADE
+  # TCP（控制面/会合）与 ICMP（连通性自检）走普通 MASQUERADE。
+  # 注意：**不要**给「其它协议」加无协议限定的 MASQUERADE，否则它会先于 nft
+  # 的 snat 规则命中（iptables/nft 同在 postrouting 链），把 cone 的 EIM 覆盖掉。
   ip netns exec "$ns" iptables -t nat -A POSTROUTING -p tcp -o "$dev" \
     -j MASQUERADE
-  ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" \
+  ip netns exec "$ns" iptables -t nat -A POSTROUTING -p icmp -o "$dev" \
     -j MASQUERADE
 }
 
