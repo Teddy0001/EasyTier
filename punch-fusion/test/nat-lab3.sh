@@ -87,15 +87,43 @@ nat_rule(){ # ns kind dev
   local ns=$1 kind=$2 dev=$3
   ip netns exec "$ns" sysctl -q -w net.ipv4.ip_forward=1
   ip netns exec "$ns" iptables -P FORWARD ACCEPT
-  local ports extra=""
-  [ "$ns" = nat-a ] && ports=$NAT_PORT_RANGE_A || ports=$NAT_PORT_RANGE_B
-  [ "$kind" = symmetric ] || [ "$kind" = easysym ] && extra="--random-fully"
-  # UDP 做端口改写（打洞走 UDP）；TCP 用普通 MASQUERADE（只用于会合/控制面）
-  ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
-    -j MASQUERADE $extra --to-ports "$ports"
+  # 三种 NAT 语义必须区分清楚（这是理解打洞的前提）：
+  #
+  #   cone     = EIM  + 端口保留
+  #              端点无关映射：同一内部客户端的所有出站共享**同一个**公网映射。
+  #              注意「共享同一映射」是关键：EasyTier 的 ConeToCone 用两个
+  #              socket（监听用的 listener 和发包用的 client socket），只有当
+  #              NAT 把它们映射到同一公网端口时，对端按 listener 地址回包才
+  #              能被收到。用 `--to-ports` 强制改写会破坏这一点，把 cone 变成
+  #              事实上的 APDM，打洞必然失败（早期版本就是这么错的）。
+  #              真实家用路由器绝大多数是这一类。
+  #
+  #   nopat    = EIM  + 端口不保留
+  #              EIM 但公网端口与本地端口不同（运营商常见）。仍要求同一内部
+  #              客户端映射稳定，所以不做 --to-ports 随机化，只是改写到一个
+  #              固定偏移，保证 listener 与 client socket 映射一致。
+  #
+  #   symmetric/easysym = APDM + 每目的新端口
+  #              按 (src, dst) 分配，正是 RFC 4787 的对称 NAT。
+  case "$kind" in
+    symmetric|easysym)
+      local ports
+      [ "$ns" = nat-a ] && ports=$NAT_PORT_RANGE_A || ports=$NAT_PORT_RANGE_B
+      ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
+        -j MASQUERADE --random-fully --to-ports "$ports" ;;
+    nopat)
+      # EIM 但端口不保留：conntrack 默认行为已经是「按源端口保持映射」，
+      # 这里不加 --to-ports，交给 conntrack 维持一客户端一映射即可。
+      ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
+        -j MASQUERADE ;;
+    *)
+      # cone：EIM 且端口保留（最常见）。不加任何端口改写。
+      ip netns exec "$ns" iptables -t nat -A POSTROUTING -p udp -o "$dev" \
+        -j MASQUERADE ;;
+  esac
+  # TCP（控制面/会合）与 ICMP（连通性自检）走普通 MASQUERADE
   ip netns exec "$ns" iptables -t nat -A POSTROUTING -p tcp -o "$dev" \
     -j MASQUERADE
-  # ICMP（连通性自检）与其它协议：普通 MASQUERADE，不做端口改写
   ip netns exec "$ns" iptables -t nat -A POSTROUTING -o "$dev" \
     -j MASQUERADE
 }
@@ -142,7 +170,17 @@ setup_nat(){ # A B
     ip netns exec "$c" ping -c1 -W2 "$SRV_IP" >/dev/null 2>&1 \
       || { bad "$c → srv 不通"; return 1; }
   done
-  ok "NAT 拓扑就绪（A=$A B=$B）"
+
+  # D10：屏蔽 direct-connect 旁路。
+  # EasyTier 会通过 OSPF 拿到对端的 interface_ipv4s（如 10.212.12.2）并尝试
+  # 直连其 LISTEN 端口（22020）。真实网络里那些是对方私有地址、不可达，会
+  # 自然失败并回落到打洞；但同一台主机上两个 netns 之间是可达的，于是直连
+  # 抢先成功，打洞根本得不到验证机会。
+  # 这里在对端私有网段上丢弃入向 UDP（保留 TCP 以便控制面），迫使流量走
+  # 公网映射 + 打洞。
+  ip netns exec cli-a iptables -I INPUT -p udp -s 10.212.12.0/24 -j DROP
+  ip netns exec cli-b iptables -I INPUT -p udp -s 10.211.11.0/24 -j DROP
+  ok "NAT 拓扑就绪（A=$A B=$B，direct 旁路已屏蔽）"
 }
 
 setup_same_lan(){
