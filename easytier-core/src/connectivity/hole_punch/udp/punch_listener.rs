@@ -82,7 +82,21 @@ pub fn should_create_public_listener(
         return true;
     }
 
-    if prefer_port_mapping && !has_port_mapping_listener {
+    // A2/D9: prefer a UPnP port-mapped listener, but do NOT keep recreating
+    // one forever when the environment cannot provide a lease (no UPnP / no
+    // NAT-PMP, e.g. --no-tun in a VM or a carrier that blocks IGD).
+    //
+    // Previous behaviour: `prefer_port_mapping && !has_port_mapping_listener`
+    // returned true unconditionally, so every punch round created a fresh
+    // listener. Each new socket gets a new NAT mapping, so the mapping the
+    // peer was told about is already stale when it punches - the punch then
+    // fails, the retry creates yet another listener, and the two sides chase
+    // each other indefinitely. That is exactly the loop observed in the
+    // kernel lab (15 listener recreations in 150s, zero successful punches).
+    //
+    // We now only spend one extra listener looking for a mapping: if a
+    // reusable listener already exists we use it instead of recreating.
+    if prefer_port_mapping && !has_port_mapping_listener && !has_reusable_listener {
         return true;
     }
 
@@ -157,8 +171,18 @@ mod tests {
 
     #[test]
     fn listener_selection_prefers_port_mapping_until_available() {
-        assert!(should_create_public_listener(1, true, false, false, true));
+        // A2/D9: one extra listener is allowed while hunting for a UPnP
+        // mapping, but once a reusable listener exists we must NOT keep
+        // creating new ones just because no lease appeared. Recreating on
+        // every round changes the NAT mapping, so the peer's advertised
+        // mapping goes stale and the punch can never land.
+        assert!(!should_create_public_listener(1, true, false, false, true));
         assert!(!should_create_public_listener(1, true, true, false, true));
+        // With no reusable listener we still (re)create.
+        assert!(should_create_public_listener(1, false, false, false, true));
+        assert!(should_create_public_listener(0, false, false, false, true));
+        // Explicit force always creates.
+        assert!(should_create_public_listener(1, true, true, true, true));
     }
 
     #[test]
