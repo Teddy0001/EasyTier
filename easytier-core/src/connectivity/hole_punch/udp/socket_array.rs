@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fmt::Debug,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -10,7 +11,7 @@ use tracing::{Instrument, Level, instrument};
 
 use crate::{
     foundation::task::reap_joinset_background,
-    packet::{HOLE_PUNCH_PACKET_BODY_LEN, hole_punch_packet_tid},
+    packet::{HOLE_PUNCH_PACKET_BODY_LEN, hole_punch_packet_tid, new_hole_punch_packet},
     socket::{
         IpVersion, SocketContext,
         udp::{UdpBindOptions, VirtualUdpSocket, VirtualUdpSocketFactory},
@@ -43,6 +44,42 @@ where
     tasks: Arc<Mutex<JoinSet<()>>>,
 
     tid_to_socket: Arc<DashMap<u32, Vec<PunchedUdpSocket<R::Socket>>>>,
+}
+
+/// Bounded per-inbound-source ACK fan-out, ported from P2WLAN's triggered
+/// check (`admit_triggered_check` / `send_probe_from_socket`).
+///
+/// Symmetric NAT allocates one mapping per (socket, destination). When a peer
+/// punch reaches a sweep socket, its mapping already points at that peer's
+/// source, so answering from the *same* socket is the only reply the peer's
+/// strict destination filter admits. Upstream bounds these replies so a burst
+/// of candidate packets cannot turn into an unbounded echo:
+///   * at most [`TRIGGERED_CHECK_MAX_PER_SOURCE`] replies per source, and
+///   * at most [`TRIGGERED_CHECK_MAX_TOTAL`] per socket lifetime.
+const TRIGGERED_CHECK_MAX_PER_SOURCE: u32 = 3;
+const TRIGGERED_CHECK_MAX_TOTAL: u32 = 64;
+
+/// Per-socket bookkeeping for the triggered-check replies.
+#[derive(Default)]
+struct TriggeredCheckState {
+    total: u32,
+    per_source: HashMap<SocketAddr, u32>,
+}
+
+impl TriggeredCheckState {
+    /// Reserve one reply for `source`; `false` when either bound is reached.
+    fn try_reserve(&mut self, source: SocketAddr) -> bool {
+        if self.total >= TRIGGERED_CHECK_MAX_TOTAL {
+            return false;
+        }
+        let entry = self.per_source.entry(source).or_insert(0);
+        if *entry >= TRIGGERED_CHECK_MAX_PER_SOURCE {
+            return false;
+        }
+        *entry += 1;
+        self.total += 1;
+        true
+    }
 }
 
 impl<R> UdpSocketArray<R>
@@ -96,6 +133,7 @@ where
                     local_addr,
                 };
                 let mut buf = [0u8; super::udp_packet_len(HOLE_PUNCH_PACKET_BODY_LEN)];
+                let mut triggered = TriggeredCheckState::default();
                 tracing::trace!(?local_addr, "udp socket added");
                 loop {
                     let Ok((len, addr)) = socket.recv_from(&mut buf).await else {
@@ -124,6 +162,31 @@ where
                             remote_addr: addr,
                         });
                         return;
+                    }
+
+                    // Triggered check (P2WLAN `admit_triggered_check` /
+                    // `send_probe_from_socket`): a peer punch arrived on a socket
+                    // whose mapping now points at that peer. Answer from the *same*
+                    // socket so the peer's strict destination filter, which only
+                    // admits a source equal to the mapping destination, accepts it
+                    // and both NATs end up with a reciprocal pair. Without this the
+                    // sweep socket never replies and no pair can ever form (measured
+                    // in nat-sim: `reciprocal_mapping_pairs=0`, all probes dropped).
+                    //
+                    // Bounded so a candidate burst cannot echo forever.
+                    if triggered.try_reserve(addr) {
+                        let ack =
+                            new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
+                        if let Err(err) = socket.send_to(&ack, addr).await {
+                            tracing::trace!(?addr, ?tid, ?err, "triggered-check reply failed");
+                        } else {
+                            tracing::debug!(
+                                ?addr,
+                                ?tid,
+                                ?local_addr,
+                                "sent triggered-check reply from the receiving socket"
+                            );
+                        }
                     }
                 }
                 tracing::debug!(?local_addr, "udp socket recv loop end");
@@ -362,6 +425,66 @@ mod tests {
         }
 
         panic!("punched socket was not recorded");
+    }
+
+    /// A punch on a tid this socket does not own must still be answered from
+    /// that same socket (P2WLAN triggered check): the mapping now points at the
+    /// peer, so only a reply from this exact socket survives strict filtering.
+    #[tokio::test]
+    async fn replies_from_the_receiving_socket_for_unowned_punch_tid() {
+        let runtime = Arc::new(MockFactory::new());
+        let array = UdpSocketArray::new(0, runtime);
+        let peer = SocketAddr::from(([10, 0, 0, 9], 5555));
+        // A tid we never registered: the loop must not adopt the socket, only
+        // answer the peer.
+        let packet = new_hole_punch_packet(0xABCD, HOLE_PUNCH_PACKET_BODY_LEN)
+            .into_bytes()
+            .to_vec();
+        let socket = Arc::new(MockSocket::new(
+            SocketAddr::from(([127, 0, 0, 1], 20001)),
+            vec![(packet, peer)],
+        ));
+
+        array.add_new_socket(socket.clone()).await.unwrap();
+
+        for _ in 0..50 {
+            let sent = socket.sent.lock().await;
+            if !sent.is_empty() {
+                let (data, addr) = &sent[0];
+                assert_eq!(*addr, peer, "ACK must go back to the peer");
+                assert_eq!(
+                    hole_punch_packet_tid(data, HOLE_PUNCH_PACKET_BODY_LEN),
+                    Some(0xABCD),
+                    "ACK must echo the received tid"
+                );
+                return;
+            }
+            drop(sent);
+            tokio::task::yield_now().await;
+        }
+
+        panic!("triggered-check reply was not sent");
+    }
+
+    #[test]
+    fn triggered_check_state_is_bounded_per_source_and_total() {
+        let mut state = TriggeredCheckState::default();
+        let source = SocketAddr::from(([10, 0, 0, 1], 1));
+        for _ in 0..TRIGGERED_CHECK_MAX_PER_SOURCE {
+            assert!(state.try_reserve(source));
+        }
+        assert!(!state.try_reserve(source), "per-source bound must hold");
+        // Other sources may still spend up to the total bound.
+        let mut others = 0;
+        for port in 2..=1000u16 {
+            if state.try_reserve(SocketAddr::from(([10, 0, 0, 1], port))) {
+                others += 1;
+            }
+        }
+        assert!(
+            others <= TRIGGERED_CHECK_MAX_TOTAL - TRIGGERED_CHECK_MAX_PER_SOURCE,
+            "total bound must hold"
+        );
     }
 
     #[tokio::test]
