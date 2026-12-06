@@ -420,7 +420,7 @@ where
         wlocked.take();
     }
 
-    async fn prepare_udp_array(&self) -> anyhow::Result<Arc<UdpSocketArray<R>>> {
+    pub(crate) async fn prepare_udp_array(&self) -> anyhow::Result<Arc<UdpSocketArray<R>>> {
         let mut wlocked = self.udp_array.write().await;
         let udp_array = wlocked
             .get_or_insert_with(|| {
@@ -438,11 +438,22 @@ where
     }
 
     async fn get_base_port_for_easy_sym(&self, my_nat_info: UdpNatType) -> Option<u16> {
-        if my_nat_info.is_easy_sym() {
+        // Both symmetric families allocate their public mapping from a
+        // per-destination sequence, so the STUN-observed port is a usable
+        // window anchor for either. Restricting this to easy-sym was what kept
+        // hard-symmetric pairs on the blind random scan (no prediction window
+        // was ever built, so the fixed-step rendezvous targets were never
+        // consulted). Easy-sym behaviour is unchanged: it already returned the
+        // same value here.
+        if my_nat_info.is_sym() {
             match self.stun.get_udp_port_mapping(0).await {
                 Ok(addr) => Some(addr.port()),
                 ret => {
-                    tracing::warn!(?ret, "failed to get udp port mapping for easy sym");
+                    tracing::warn!(
+                        ?ret,
+                        ?my_nat_info,
+                        "failed to get udp port mapping for symmetric NAT"
+                    );
                     None
                 }
             }
@@ -464,8 +475,15 @@ where
         predicted_ports: Vec<u16>,
         advertised_step: Option<i16>,
     ) {
-        let Some(inc) = my_nat_info.get_inc_of_easy_sym() else {
-            return;
+        let inc = match my_nat_info.get_inc_of_easy_sym() {
+            Some(inc) => inc,
+            // Hard-symmetric mapping is not a single "incrementing vs
+            // decrementing" sequence: its stride is learned and advertised
+            // separately (`advertised_step`), and the flat window is only a
+            // fallback. Treat it as increasing so the fallback scan still runs
+            // instead of silently returning without sending anything.
+            None if my_nat_info.is_sym() => true,
+            None => return,
         };
         let req = SendPunchPacketEasySym {
             listener_mapped_addr: remote_mapped_addr,
@@ -1431,8 +1449,13 @@ mod tests {
             .unwrap();
 
         assert!(ret.is_none());
-        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 0);
-        assert!(signaling.easy_requests.lock().await.is_empty());
+        // P6: a hard-symmetric peer now anchors on its STUN-observed mapping,
+        // so the punch asks for it exactly once (previously it never did, which
+        // is why no prediction window could ever be built).
+        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 1);
+        // The predictable-framed request goes out because a base port now
+        // exists; the random hard-sym request is still issued for the sweep.
+        assert_eq!(signaling.easy_requests.lock().await.len(), 1);
 
         let hard_requests = signaling.hard_requests.lock().await;
         assert_eq!(hard_requests.len(), 1);

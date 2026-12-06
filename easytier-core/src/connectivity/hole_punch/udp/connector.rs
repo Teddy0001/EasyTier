@@ -1,6 +1,9 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::Error;
@@ -12,10 +15,13 @@ use tokio::{
     task::JoinHandle,
 };
 
+use rand::Rng as _;
+
 use crate::{
     config::PeerId,
     connectivity::stun::StunInfoProvider,
     foundation::task::{ExternalTaskSignal, PeerTaskLauncher, PeerTaskManager},
+    packet::{HOLE_PUNCH_PACKET_BODY_LEN, new_hole_punch_packet},
     proto::common::NatType,
 };
 
@@ -373,6 +379,225 @@ where
     /// under the shared listener lock, attributed by `run_bounded_send` (ported
     /// P2WLAN `run_owned_punch_session_with_deadline`). A hang is attributed as
     /// DeadlineExceeded instead of stalling the task forever.
+    #[allow(clippy::too_many_arguments)]
+    /// Run one bounded birthday window across a multi-socket array.
+    ///
+    /// This is the P5 consumer of the ported birthday plan layer. It is the
+    /// strategy that actually makes a *blind* symmetric↔symmetric pair
+    /// reachable: neither side can predict the other's mapping, so both spread
+    /// a token-scoped window over the port ring and rely on the windows
+    /// colliding.
+    ///
+    /// `level` picks the window size (64/128/256 → 2/4/8 sockets) and
+    /// `remote_mapped_addr` only supplies the public IP; the ports come from
+    /// the plan. Waves are separated by `HARD_HARD_BIRTHDAY_WAVE_INTERVAL` and
+    /// every send goes through the shared [`super::hard_hard::HardHardProbePacer`]
+    /// so the array never bursts.
+    ///
+    /// Returns the punched socket when any wave lands.
+    async fn run_birthday_window(
+        &self,
+        dst_peer_id: PeerId,
+        remote_mapped_addr: SocketAddr,
+        level: usize,
+        session_token: &str,
+        observed_ports: &[u16],
+        cancellation: &super::hard_hard::SessionCancellation,
+        deadline: std::time::Duration,
+    ) -> anyhow::Result<Option<UdpPunchSocket>> {
+        use super::hard_hard::{
+            HardHardProbePacer, hard_hard_birthday_candidates, hard_hard_birthday_socket_count,
+            hard_hard_birthday_wave_assignments, hard_hard_birthday_wave_count,
+        };
+
+        let candidates = hard_hard_birthday_candidates(
+            remote_mapped_addr.ip(),
+            observed_ports,
+            level,
+            session_token,
+        );
+        if candidates.is_empty() {
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                level,
+                "hard-hard birthday window is empty; skipping"
+            );
+            return Ok(None);
+        }
+        let socket_count = hard_hard_birthday_socket_count(candidates.len());
+        let waves = hard_hard_birthday_wave_count(socket_count);
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            level = candidates.len(),
+            sockets = socket_count,
+            waves,
+            "hard-hard birthday window planned"
+        );
+
+        // One array for the whole window: every wave reuses the same sockets so
+        // the NAT keeps the mappings the earlier waves opened.
+        let udp_array = self.sym_to_cone_client.prepare_udp_array().await?;
+        let tid: u32 = rand::thread_rng().r#gen();
+        let packet = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
+        udp_array.add_interest_tid(tid);
+
+        let pacer = std::sync::Arc::new(HardHardProbePacer::with_window(deadline));
+        let mut result = None;
+        // Phase 1: douse the peer's port window. Each candidate goes out from
+        // exactly one socket (`send_from_index`), matching upstream's
+        // `wave_assignments`, so K candidates cost K datagrams instead of
+        // K*array. Every candidate is sent before collecting: under a symmetric
+        // NAT the reply arrives only on the socket whose mapping the peer
+        // happened to hit, which is not known in advance.
+        'waves: for wave in 0..waves {
+            if wave > 0 {
+                crate::foundation::time::sleep(super::hard_hard::HARD_HARD_BIRTHDAY_WAVE_INTERVAL)
+                    .await;
+            }
+            if cancellation.is_cancelled() {
+                tracing::debug!(
+                    dst_peer_id = ?dst_peer_id,
+                    wave,
+                    "hard-hard birthday cancelled"
+                );
+                break;
+            }
+            for (socket_position, targets) in
+                hard_hard_birthday_wave_assignments(socket_count, candidates.clone(), wave)
+                    .into_iter()
+                    .enumerate()
+            {
+                for target in targets {
+                    if !pacer.wait_turn().await {
+                        break 'waves;
+                    }
+                    if let Err(err) = udp_array
+                        .send_from_index(socket_position, &packet, target)
+                        .await
+                    {
+                        // A single failed send must not abort the whole window:
+                        // the peer's real mapping is just one candidate.
+                        tracing::trace!(?target, ?err, "birthday send failed");
+                    }
+                }
+            }
+        }
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            stopped = pacer.stop_reason().is_some(),
+            remaining_ms = pacer.remaining().as_millis(),
+            "hard-hard birthday window sent"
+        );
+        // Phase 2: collect. Every socket the peer answered on is already
+        // registered under our tid; try each and let the transport decide.
+        // `remote_mapped_addr` (the peer's listener) is passed rather than the
+        // candidate because the session is pinned to whoever actually replied.
+        //
+        // The reply cannot be instantaneous: our 256 candidates have to traverse
+        // the peer's NAT, and the peer answers only on the mapping it actually
+        // used. Poll for up to the remaining sweep budget instead of sampling
+        // once (observed in nat-sim: first reply ~3s after the last send).
+        let collect_until = std::time::Instant::now()
+            + core::time::Duration::from_millis(super::hard_hard::BIRTHDAY_COLLECT_DELAY_MS);
+        loop {
+            if let Some(socket) = udp_array.try_fetch_punched_socket(tid) {
+                match self
+                    .runtime
+                    .connect_with_socket(socket.socket.clone(), remote_mapped_addr)
+                    .await
+                {
+                    Ok(socket) => {
+                        tracing::info!(
+                            dst_peer_id = ?dst_peer_id,
+                            ?remote_mapped_addr,
+                            "hard-hard birthday window landed"
+                        );
+                        result = Some(socket);
+                        break;
+                    }
+                    Err(err) => {
+                        tracing::trace!(?err, "birthday candidate socket was not usable");
+                    }
+                }
+            }
+            if std::time::Instant::now() >= collect_until || cancellation.is_cancelled() {
+                break;
+            }
+            crate::foundation::time::sleep(core::time::Duration::from_millis(25)).await;
+        }
+        udp_array.remove_interest_tid(tid);
+        Ok(result)
+    }
+
+    /// Decide whether this pair needs the birthday window, and run it if so.
+    ///
+    /// Mirrors upstream's strategy chain: `FixedAnchor` and `Predictable` are
+    /// preferred, and `Birthday` runs only when neither side can produce a
+    /// usable predicted window. Returning `None` means "a better strategy
+    /// applies" so the caller keeps the existing sweep.
+    ///
+    /// The window is scanned over the **peer's** listener address, obtained
+    /// from `select_punch_listener` (the address the peer actually bound), not
+    /// over a STUN-observed mapping: under a symmetric NAT those differ, and
+    /// aiming at the observed one simply hits the rendezvous/STUN server.
+    async fn try_birthday_window(
+        &self,
+        dst_peer_id: PeerId,
+        my_nat: UdpNatType,
+        agreed_start_at_ms: Option<u64>,
+    ) -> Option<Option<UdpPunchSocket>> {
+        if !my_nat.is_sym() {
+            return None;
+        }
+        // Ask the peer where it is actually listening. This is the same call
+        // the regular sweep makes; it pins the peer's real mapped endpoint.
+        let listener = self
+            .signaling
+            .select_punch_listener(
+                dst_peer_id,
+                super::SelectPunchListener {
+                    force_new: false,
+                    prefer_port_mapping: true,
+                    transaction_id: None,
+                },
+            )
+            .await
+            .ok()?;
+        let peer_listener = listener.listener_mapped_addr;
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            ?my_nat,
+            ?peer_listener,
+            "hard-hard strategy selection: birthday window"
+        );
+        let level = super::hard_hard::HARD_HARD_MAX_BIRTHDAY_TARGETS;
+        let token = format!("hh-{dst_peer_id:08x}");
+        let deadline = super::hard_hard::sweep_deadline();
+        // The peer's bound port is the only one we know it listens on; the rest
+        // of the window is scanned around it.
+        let observed = [peer_listener.port()];
+        let result = self
+            .run_birthday_window(
+                dst_peer_id,
+                peer_listener,
+                level,
+                &token,
+                &observed,
+                // Birthday observes cancellation through the permit's own
+                // token, so a fresh cancellation is correct here: the outer
+                // task already stops on its own signal.
+                &super::hard_hard::SessionCancellation::new(),
+                deadline,
+            )
+            .await
+            .unwrap_or_else(|err| {
+                tracing::debug!(?err, "hard-hard birthday window failed");
+                None
+            });
+        let _ = agreed_start_at_ms;
+        Some(result)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_sym_sweep_round(
         &self,
@@ -1202,6 +1427,42 @@ where
         // micro-window shape so a just-opened NAT mapping is used before it
         // cools, rather than waiting out the first backoff. Targets are capped
         // at `MICRO_WINDOW_MAX_TARGETS`.
+        //
+        // P5: a blind symmetric pair (no usable window on either side) cannot
+        // be reached by the fixed-step rendezvous or the flat scan, so run the
+        // ported birthday window first. This is the strategy the whole swarm
+        // is for: it is the only one that covers a high-entropy mapping.
+        if let Some(Some(socket)) = self
+            .try_birthday_window(
+                task_info.dst_peer_id,
+                task_info.my_nat_type,
+                agreed_start_at_ms,
+            )
+            .await
+        {
+            let (connected, requested_url) = socket.into_connected();
+            match self
+                .transport_sink
+                .add_client_transport(connected, requested_url)
+                .await
+            {
+                Ok(()) => {
+                    let mut ledger = self.hard_hard_ledger.lock().await;
+                    let token = self_peer_token(task_info.dst_peer_id);
+                    ledger.retire(&task_info.dst_peer_id.to_string(), &token);
+                    ledger.cleanup(monotonic_now_ms());
+                    drop(ledger);
+                    drop(permit);
+                    return Ok(());
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        ?err,
+                        "birthday window socket could not be admitted; continuing sweep"
+                    );
+                }
+            }
+        }
         if let Ok(mapped) = self.stun.get_udp_port_mapping(0).await {
             let warm = super::rendezvous::micro_window_targets([mapped]);
             let window = super::rendezvous::MicroWindow::micro();

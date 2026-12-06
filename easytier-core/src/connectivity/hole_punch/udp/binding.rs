@@ -446,22 +446,28 @@ where
             .await?;
         let layer = self.session_layer(socket);
         let session = layer.connect(remote).await?;
-        // The session must be pinned to the endpoint we asked for. Under a
-        // symmetric NAT the mapping changes per destination, so the peer that
-        // answers is frequently *not* `remote`; returning that session anyway
-        // hands the caller a tunnel to an endpoint the peer never opened, and
-        // the subsequent handshake just times out. Reject it so the caller
-        // falls through to the real punch sweep instead of short-circuiting.
+        // Pin the session to the endpoint that actually answered.
+        //
+        // The caller passes the address it *aimed* at, but under an
+        // endpoint-dependent (symmetric) NAT the reply arrives from a different
+        // public port -- that is the peer's mapping toward us, and it is the
+        // only address that can reach the peer back. Rejecting the mismatch
+        // (as this briefly did) discards exactly the sessions that succeeded,
+        // which is why the birthday window could send 512 candidates, receive
+        // replies, and still report "no punched socket".
+        //
+        // Safety: `layer.connect(remote)` only completes on a matching UDP
+        // session handshake, so `answered` is the peer we handshook with, not
+        // an arbitrary sender.
         let answered = session.peer_addr()?;
         if answered != remote {
             tracing::debug!(
                 recv_addr = ?answered,
                 ?remote,
-                "udp connect addr not match; rejecting direct-connect session"
+                "udp connect answered from the peer's mapping; pinning to it"
             );
-            anyhow::bail!("udp direct connect answered from {answered}, expected {remote}");
         }
-        Ok(UdpPunchSocket::new(session, remote, layer))
+        Ok(UdpPunchSocket::new(session, answered, layer))
     }
 }
 

@@ -336,8 +336,14 @@ where
         requested_url: url::Url,
     ) -> anyhow::Result<()> {
         let tunnel = self.upgrade(connected, requested_url).await?;
+        // A UDP punch listener accepts a session that the *peer* initiated with
+        // `connect()`, so this side must send the first handshake packet. It
+        // cannot wait: the peer is also an acceptor on its own listener and has
+        // no reason to send one, which deadlocks both sides in
+        // "waiting for handshake request". Run the client handshake here and
+        // only the *origin* is recorded as a server-side admission.
         self.tunnel_sink
-            .add_server_tunnel(tunnel, PeerConnectionOrigin::UdpHolePunch)
+            .add_client_tunnel(tunnel, PeerConnectionOrigin::UdpHolePunch)
             .await
     }
 }
@@ -532,9 +538,15 @@ mod tests {
         let (server, server_url) = punched_socket(1001, 2001).into_connected();
         sink.add_server_transport(server, server_url).await.unwrap();
 
+        // Both entry points upgrade the transport, but *both* admit through the
+        // client path: a UDP punch listener accepts a session the peer opened
+        // with `connect()`, so this side must send the first handshake packet.
+        // Admitting it as a server would make both ends wait for a handshake
+        // that neither sends (the deadlock that blocked symmetric pairs before
+        // P5). The origin still records that this arrived via hole punching.
         assert_eq!(protocol.upgrades.load(Ordering::Relaxed), 2);
-        assert_eq!(tunnel_sink.clients.load(Ordering::Relaxed), 1);
-        assert_eq!(tunnel_sink.servers.load(Ordering::Relaxed), 1);
+        assert_eq!(tunnel_sink.clients.load(Ordering::Relaxed), 2);
+        assert_eq!(tunnel_sink.servers.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

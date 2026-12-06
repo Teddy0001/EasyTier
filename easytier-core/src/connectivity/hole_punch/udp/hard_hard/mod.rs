@@ -17,20 +17,23 @@
 pub mod birthday;
 pub mod candidates;
 pub mod ledger;
+pub mod pacing;
 pub mod plan;
 pub mod probe;
 pub mod session;
+pub mod sweep_stop;
 pub mod wire;
 pub mod worker;
 
 #[allow(unused_imports)]
 pub use birthday::{
-    BirthdaySocketPlan, HARD_HARD_BIRTHDAY_MAX_LEVEL, HARD_HARD_BIRTHDAY_WAVE_INTERVAL,
-    HARD_HARD_BIRTHDAY_WAVES, HardHardSocketSnapshot, HardHardWindowStrategy,
-    birthday_permutation_stride, hard_hard_birthday_candidates, hard_hard_birthday_capacity_plan,
-    hard_hard_birthday_packets_planned, hard_hard_birthday_socket_count,
-    hard_hard_birthday_socket_plan, hard_hard_birthday_wave_assignments,
-    hard_hard_birthday_wave_count, hard_hard_fixed_anchor_wave_assignments,
+    BIRTHDAY_COLLECT_DELAY_MS, BirthdaySocketPlan, HARD_HARD_BIRTHDAY_MAX_LEVEL,
+    HARD_HARD_BIRTHDAY_WAVE_INTERVAL, HARD_HARD_BIRTHDAY_WAVES, HardHardSocketSnapshot,
+    HardHardWindowStrategy, birthday_permutation_stride, hard_hard_birthday_candidates,
+    hard_hard_birthday_capacity_plan, hard_hard_birthday_packets_planned,
+    hard_hard_birthday_socket_count, hard_hard_birthday_socket_plan,
+    hard_hard_birthday_wave_assignments, hard_hard_birthday_wave_count,
+    hard_hard_fixed_anchor_wave_assignments,
 };
 #[allow(unused_imports)]
 pub use candidates::{
@@ -51,6 +54,8 @@ pub use session::{
 pub use worker::{SessionCancellation, SessionOutcome, run_bounded_send, wait_until_punch_at};
 
 #[allow(unused_imports)]
+pub use pacing::{HARD_HARD_PROBE_SPACING, HardHardProbePacer, hard_hard_first_wave_pacing_margin};
+#[allow(unused_imports)]
 pub use plan::{
     HARD_HARD_MAX_BIRTHDAY_TARGETS, HARD_HARD_MAX_PREDICTION_TARGETS, HARD_HARD_MIN_RESPONSE_LEAD,
     HARD_HARD_PUNCH_LEAD, HARD_HARD_RESPONSE_DEADLINE_TOLERANCE, HARD_HARD_SESSION_TTL,
@@ -61,6 +66,10 @@ pub use plan::{
 };
 #[allow(unused_imports)]
 pub use probe::{SweepIterator, SweepPacket, sweep_deadline, sweep_expired, sweep_interval};
+#[allow(unused_imports)]
+pub use sweep_stop::{
+    SweepFence, SweepState, SweepStopReason, should_stop_before_wave, sweep_stop_reason,
+};
 #[allow(unused_imports)]
 pub use wire::{
     HardHardAgreedPlan, HardHardCoordination, HardHardOfferParameters, HardHardProbeStrategy,

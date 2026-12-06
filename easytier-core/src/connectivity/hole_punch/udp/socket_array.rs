@@ -161,6 +161,31 @@ where
         Ok(())
     }
 
+    /// Send one datagram from exactly one socket, chosen by index.
+    ///
+    /// The birthday window needs this: upstream assigns each candidate to a
+    /// single socket (`hard_hard_birthday_wave_assignments`) so K candidates
+    /// cost K datagrams, not K*S. `send_with_all` would multiply every
+    /// candidate by the whole array and blow the sweep deadline.
+    pub async fn send_from_index(
+        &self,
+        index: usize,
+        data: &[u8],
+        addr: SocketAddr,
+    ) -> anyhow::Result<bool> {
+        let sockets = self
+            .sockets
+            .iter()
+            .map(|s| s.value().clone())
+            .collect::<Vec<_>>();
+        let Some(socket) = sockets.get(index % sockets.len().max(1)).cloned() else {
+            return Ok(false);
+        };
+        tracing::debug!(?addr, index, total = sockets.len(), "birthday send");
+        socket.send_to(data, addr).await?;
+        Ok(true)
+    }
+
     #[instrument(ret(level = Level::DEBUG))]
     pub fn try_fetch_punched_socket(&self, tid: u32) -> Option<PunchedUdpSocket<R::Socket>> {
         tracing::debug!(?tid, "try fetch punched socket");

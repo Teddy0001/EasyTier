@@ -31,6 +31,17 @@ pub const HARD_HARD_BIRTHDAY_WAVE_INTERVAL: Duration = Duration::from_millis(20)
 /// Number of waves a multi-socket birthday plan runs.
 pub const HARD_HARD_BIRTHDAY_WAVES: usize = 2;
 
+/// How long to keep polling for replies after the last candidate is sent.
+///
+/// The window is doused first and collected second (see `run_birthday_window`):
+/// a symmetric NAT only answers on the socket whose mapping the peer hit, so
+/// the reply cannot be observed while the sweep is still being sent. Measured
+/// in nat-sim, the first reply can arrive ~3s after the last send, so this must
+/// cover that latency. The value is generous because the punch task itself is
+/// bounded by the outer `run_bounded_send` deadline and the permit TTL; a
+/// shorter window measurably missed every reply in nat-sim.
+pub const BIRTHDAY_COLLECT_DELAY_MS: u64 = 12_000;
+
 /// Absolute cap on a birthday window, independent of any caller input.
 pub const HARD_HARD_BIRTHDAY_MAX_LEVEL: usize = 256;
 
