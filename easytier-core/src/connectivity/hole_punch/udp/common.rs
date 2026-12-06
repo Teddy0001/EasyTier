@@ -113,6 +113,11 @@ impl UdpNatType {
         other_caps: Option<NatCapabilities>,
         disable_sym_hole_punching: bool,
     ) -> UdpPunchClientMethod {
+        // The three-axis view is used whenever an axis is actually known, not
+        // only at confidence > 0: `filtering` is observed directly from the
+        // probe traffic and is the axis that decides whether the both-easy-sym
+        // exchange can work at all. Requiring confidence > 0 discarded exactly
+        // that evidence.
         if let Some(caps) = other_caps.filter(|caps| caps.is_observed()) {
             use super::nat_caps::{
                 AllocationBehavior as A, FilteringBehavior as F, MappingBehavior as M,
@@ -125,6 +130,21 @@ impl UdpNatType {
             // allocator cannot be hit by a bounded easy window, so widen to the
             // birthday sweep even when the label says easy-sym.
             if caps.allocation == A::Random && other.is_easy_sym() && self.is_sym() {
+                return UdpPunchClientMethod::SymToSym;
+            }
+            // Strict filtering alongside endpoint-dependent mapping rules out
+            // the both-easy-sym exchange: that protocol has the peer answer from
+            // its listener socket, but under address+port-dependent filtering
+            // the reply is only admitted on the mapping our own packet created
+            // toward it. Measured in nat-sim `strict-bilateral`: A expected the
+            // peer's listener port and dropped ~260k replies arriving from the
+            // peer's fresh mapping. The birthday sweep opens the reciprocal
+            // mapping from both sides and does not depend on which socket the
+            // peer answers from, so promote the pair to it.
+            if caps.filtering == F::AddressAndPortDependent
+                && self.is_easy_sym()
+                && other.is_easy_sym()
+            {
                 return UdpPunchClientMethod::SymToSym;
             }
         }

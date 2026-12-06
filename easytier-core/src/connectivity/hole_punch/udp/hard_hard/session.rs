@@ -110,7 +110,12 @@ impl HardHardInitiator {
                     anchor_port,
                 },
                 remote: Default::default(),
-                phase: false,
+                // Both endpoints must scan the peer's window in opposite order,
+                // otherwise symmetric windows collide with themselves and only
+                // ever hit when the two happen to be aligned. The initiator
+                // picks the phase and it travels in the transcript (upstream
+                // `initiator.rs` uses `rand::random()` here).
+                phase: rand::random(),
                 strategy_order: 0,
                 agreement: None,
                 rtt_ms: 0,

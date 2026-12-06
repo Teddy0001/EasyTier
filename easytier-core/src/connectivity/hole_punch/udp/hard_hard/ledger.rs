@@ -204,6 +204,57 @@ impl HardHardSessionRecord {
     pub fn is_expired(&self, now_ms: u64) -> bool {
         now_ms >= self.expires_at_ms
     }
+    /// Resolve the sweep targets for one session, applying the agreed strategy
+    /// and the transcript phase.
+    ///
+    /// Ported from P2WLAN `hard_hard/agreement.rs::hard_hard_sweep_plan`. The
+    /// difference from plain [`Self::remote_targets`] is the *phase application*:
+    /// the responder scans the peer's window in reverse when the agreed phase
+    /// says so. Without it two regular windows march in lockstep and only
+    /// collide when they happen to be aligned, which is why predictable pairs
+    /// used to need the whole birthday budget.
+    ///
+    /// Returns `(targets, birthday_socket_indices)`:
+    /// - `Predictable` yields plain targets and no birthday socket list;
+    /// - `FixedAnchor`/`Birthday` also carry the socket indices to use;
+    /// - `None` means the session is not admitted yet (plan not ready).
+    pub fn sweep_plan(
+        &self,
+        candidates: &[SocketAddr],
+    ) -> Option<(Vec<SocketAddr>, Option<Vec<usize>>)> {
+        let Some(plan) = self.coordinated_plan.as_ref() else {
+            return Some((
+                candidates.to_vec(),
+                self.birthday.then(|| self.requested_socket_indices.clone()),
+            ));
+        };
+        if !plan.ready(self.initiator) {
+            return None;
+        }
+        let mut targets = plan.remote_targets(candidates)?;
+        let strategy = plan.agreement?.strategy;
+        if strategy == HardHardProbeStrategy::Predictable {
+            if !self.initiator {
+                let local = plan.local_offer.prediction_count.into();
+                let local = self.prediction_window.get(..local)?;
+                targets =
+                    super::plan::fixed_step_rendezvous_targets(local, &targets, true, plan.phase)
+                        .unwrap_or(targets);
+            }
+            Some((targets, None))
+        } else {
+            if strategy == HardHardProbeStrategy::Birthday && !self.initiator {
+                targets = super::plan::fixed_step_rendezvous_targets(
+                    &self.prediction_window,
+                    &targets,
+                    true,
+                    plan.phase,
+                )
+                .unwrap_or(targets);
+            }
+            Some((targets, Some(self.requested_socket_indices.clone())))
+        }
+    }
 }
 
 /// Convert the immutable session expiry into a conservative latest start.

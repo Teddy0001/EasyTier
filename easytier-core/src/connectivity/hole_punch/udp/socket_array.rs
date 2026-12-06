@@ -75,6 +75,15 @@ where
         !self.sockets.is_empty()
     }
 
+    /// How many sockets the array currently holds.
+    ///
+    /// The birthday plan sizes itself from the *attached* socket count, not the
+    /// configured maximum: upstream downgrades the window (256/128/64) when
+    /// fewer sockets could be bound, instead of planning a wave it cannot send.
+    pub fn socket_count(&self) -> usize {
+        self.sockets.len()
+    }
+
     pub async fn add_new_socket(&self, socket: Arc<R::Socket>) -> anyhow::Result<()> {
         let socket_map = self.sockets.clone();
         let local_addr = socket.local_addr()?;

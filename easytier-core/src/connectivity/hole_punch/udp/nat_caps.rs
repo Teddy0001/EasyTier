@@ -336,6 +336,19 @@ impl NatCapabilities {
         self.confidence > 0
     }
 
+    /// Whether any of the three axes carries real information.
+    ///
+    /// `is_observed` requires confidence > 0, which is only set once the full
+    /// classification converged. Individual axes are learned earlier and are
+    /// independently useful: `filtering` in particular decides whether the
+    /// both-easy-sym exchange can work at all.
+    pub fn has_any_axis_observed(&self) -> bool {
+        self.confidence > 0
+            || self.mapping != super::nat_caps::MappingBehavior::Unknown
+            || self.filtering != super::nat_caps::FilteringBehavior::Unknown
+            || self.allocation != super::nat_caps::AllocationBehavior::Unknown
+    }
+
     /// Reconstruct from the advertised `StunInfo` axes. When the peer supplied
     /// an observed classification (confidence > 0) it is returned; otherwise
     /// the single `udp_nat_type` label is derived.

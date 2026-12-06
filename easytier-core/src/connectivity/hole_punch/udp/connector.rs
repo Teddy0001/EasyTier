@@ -388,29 +388,91 @@ where
     /// a token-scoped window over the port ring and rely on the windows
     /// colliding.
     ///
-    /// `level` picks the window size (64/128/256 → 2/4/8 sockets) and
-    /// `remote_mapped_addr` only supplies the public IP; the ports come from
-    /// the plan. Waves are separated by `HARD_HARD_BIRTHDAY_WAVE_INTERVAL` and
-    /// every send goes through the shared [`super::hard_hard::HardHardProbePacer`]
-    /// so the array never bursts.
+    /// `requested_level` picks the window size (64/128/256 → 2/4/8 sockets) but
+    /// the plan is downgraded to whatever the array actually holds, matching
+    /// upstream `hard_hard_birthday_capacity_plan`: planning a wave for sockets
+    /// that were never bound would silently waste the sweep budget.
+    ///
+    /// `stop` is consulted between waves so a wave that is already redundant
+    /// (peer reachable, session retired, network changed) does not keep sending.
     ///
     /// Returns the punched socket when any wave lands.
+    #[allow(clippy::too_many_arguments)]
     async fn run_birthday_window(
         &self,
         dst_peer_id: PeerId,
         remote_mapped_addr: SocketAddr,
-        level: usize,
+        requested_level: usize,
         session_token: &str,
         observed_ports: &[u16],
         cancellation: &super::hard_hard::SessionCancellation,
         deadline: std::time::Duration,
+        // A pre-computed snapshot instead of a closure: the caller cannot
+        // hold the ledger lock across the awaits inside this window, so it
+        // evaluates the stop conditions once and passes the verdict in. This
+        // keeps the future `Send` (a `dyn Fn` would not be).
+        stop: Option<super::hard_hard::SweepStopReason>,
     ) -> anyhow::Result<Option<UdpPunchSocket>> {
         use super::hard_hard::{
-            HardHardProbePacer, hard_hard_birthday_candidates, hard_hard_birthday_socket_count,
-            hard_hard_birthday_wave_assignments, hard_hard_birthday_wave_count,
+            HardHardProbePacer, hard_hard_birthday_candidates, hard_hard_birthday_capacity_plan,
+            hard_hard_birthday_packets_planned, hard_hard_birthday_wave_assignments,
+            hard_hard_birthday_wave_count,
         };
 
-        let candidates = hard_hard_birthday_candidates(
+        // One array for the whole window: every wave reuses the same sockets so
+        // the NAT keeps the mappings the earlier waves opened.
+        let udp_array = self.sym_to_cone_client.prepare_udp_array().await?;
+        let attached = udp_array.socket_count();
+
+        // Exact socket snapshot: every bound socket is attached and usable, and
+        // the plan may only ever use members listed here. Upstream is equally
+        // strict (`hard_hard_birthday_socket_plan` has no pool substitution) --
+        // punching from a socket the peer was never told about cannot work.
+        let snapshot: Vec<super::hard_hard::HardHardSocketSnapshot> = (0..attached)
+            .map(|index| super::hard_hard::HardHardSocketSnapshot {
+                socket_index: index,
+                attached: true,
+                usable: true,
+            })
+            .collect();
+        let socket_plan =
+            super::hard_hard::hard_hard_birthday_socket_plan(requested_level, snapshot);
+        let socket_count = socket_plan.usable_socket_count;
+        tracing::debug!(
+            dst_peer_id = ?dst_peer_id,
+            requested_level,
+            attached,
+            requested_socket_count = socket_plan.requested_socket_count,
+            usable_socket_count = socket_count,
+            unavailable = socket_plan.unavailable_socket_count,
+            "hard-hard birthday socket plan"
+        );
+        if socket_count == 0 {
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                attached,
+                "hard-hard birthday socket plan has no usable socket; skipping"
+            );
+            return Ok(None);
+        }
+
+        // Capacity plan: the level a window can actually achieve depends on how
+        // many sockets were bound, not on what was requested.
+        let (level, socket_count) =
+            match hard_hard_birthday_capacity_plan(requested_level, socket_count) {
+                Some(plan) => plan,
+                None => {
+                    tracing::debug!(
+                        dst_peer_id = ?dst_peer_id,
+                        requested_level,
+                        attached,
+                        "hard-hard birthday capacity rejected; skipping window"
+                    );
+                    return Ok(None);
+                }
+            };
+
+        let mut candidates = hard_hard_birthday_candidates(
             remote_mapped_addr.ip(),
             observed_ports,
             level,
@@ -424,25 +486,32 @@ where
             );
             return Ok(None);
         }
-        let socket_count = hard_hard_birthday_socket_count(candidates.len());
+        // A window shorter than the level it advertised cannot satisfy the
+        // transcript, so trim to what was generated rather than sending a
+        // partial wave the peer was not told about.
+        candidates.truncate(level.min(candidates.len()));
         let waves = hard_hard_birthday_wave_count(socket_count);
+        let packets_planned = hard_hard_birthday_packets_planned(socket_count, candidates.len());
         tracing::debug!(
             dst_peer_id = ?dst_peer_id,
-            level = candidates.len(),
-            sockets = socket_count,
+            requested_level,
+            level,
+            attached_sockets = attached,
+            usable_sockets = socket_count,
+            targets = candidates.len(),
             waves,
+            packets_planned,
             "hard-hard birthday window planned"
         );
 
-        // One array for the whole window: every wave reuses the same sockets so
-        // the NAT keeps the mappings the earlier waves opened.
-        let udp_array = self.sym_to_cone_client.prepare_udp_array().await?;
         let tid: u32 = rand::thread_rng().r#gen();
         let packet = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
         udp_array.add_interest_tid(tid);
 
         let pacer = std::sync::Arc::new(HardHardProbePacer::with_window(deadline));
         let mut result = None;
+        let mut waves_started = 0usize;
+        let mut targets_sent = 0usize;
         // Phase 1: douse the peer's port window. Each candidate goes out from
         // exactly one socket (`send_from_index`), matching upstream's
         // `wave_assignments`, so K candidates cost K datagrams instead of
@@ -453,6 +522,18 @@ where
             if wave > 0 {
                 crate::foundation::time::sleep(super::hard_hard::HARD_HARD_BIRTHDAY_WAVE_INTERVAL)
                     .await;
+                // Upstream checks the stop conditions before every wave except
+                // the first: there is no prior send to be redundant with.
+                if let Some(reason) = stop {
+                    tracing::debug!(
+                        dst_peer_id = ?dst_peer_id,
+                        wave,
+                        reason = reason.label(),
+                        success = reason.is_success(),
+                        "hard-hard birthday stopped between waves"
+                    );
+                    break;
+                }
             }
             if cancellation.is_cancelled() {
                 tracing::debug!(
@@ -462,6 +543,7 @@ where
                 );
                 break;
             }
+            waves_started += 1;
             for (socket_position, targets) in
                 hard_hard_birthday_wave_assignments(socket_count, candidates.clone(), wave)
                     .into_iter()
@@ -471,13 +553,18 @@ where
                     if !pacer.wait_turn().await {
                         break 'waves;
                     }
-                    if let Err(err) = udp_array
+                    match udp_array
                         .send_from_index(socket_position, &packet, target)
                         .await
                     {
-                        // A single failed send must not abort the whole window:
-                        // the peer's real mapping is just one candidate.
-                        tracing::trace!(?target, ?err, "birthday send failed");
+                        Ok(true) => targets_sent += 1,
+                        Ok(false) => {}
+                        Err(err) => {
+                            // A single failed send must not abort the whole
+                            // window: the peer's real mapping is just one
+                            // candidate.
+                            tracing::trace!(?target, ?err, "birthday send failed");
+                        }
                     }
                 }
             }
@@ -485,6 +572,9 @@ where
         tracing::debug!(
             dst_peer_id = ?dst_peer_id,
             stopped = pacer.stop_reason().is_some(),
+            waves_started,
+            targets_sent,
+            packets_planned,
             remaining_ms = pacer.remaining().as_millis(),
             "hard-hard birthday window sent"
         );
@@ -529,12 +619,16 @@ where
         Ok(result)
     }
 
-    /// Decide whether this pair needs the birthday window, and run it if so.
+    /// Decide which sweep strategy this pair needs, and run it if it is the
+    /// birthday family.
     ///
-    /// Mirrors upstream's strategy chain: `FixedAnchor` and `Predictable` are
-    /// preferred, and `Birthday` runs only when neither side can produce a
-    /// usable predicted window. Returning `None` means "a better strategy
-    /// applies" so the caller keeps the existing sweep.
+    /// Mirrors upstream `hard_hard_sweep_plan` + `select_with_order`:
+    /// `FixedAnchor` (both sides advertise an anchor) → `Predictable` (both
+    /// advertise a prediction window) → `Birthday` (unconditional fallback).
+    ///
+    /// Returning `None` means the caller's existing scan already covers it;
+    /// `Some(Some(socket))` is a punched socket and `Some(None)` a completed
+    /// window that found nothing.
     ///
     /// The window is scanned over the **peer's** listener address, obtained
     /// from `select_punch_listener` (the address the peer actually bound), not
@@ -564,18 +658,78 @@ where
             .await
             .ok()?;
         let peer_listener = listener.listener_mapped_addr;
+        // Must match the ledger key (`self_peer_token`), otherwise `by_token`
+        // misses and the sweep thinks its own session was retired.
+        let token = self_peer_token(dst_peer_id);
+        let deadline = super::hard_hard::sweep_deadline();
+
+        // Resolve the strategy from the claimed session ledger. A session that
+        // agreed `FixedAnchor` must not be scanned as a birthday window, and a
+        // `Predictable` session must use the phase-ordered targets.
+        let plan = {
+            let ledger = self.hard_hard_ledger.lock().await;
+            ledger
+                .by_token(&dst_peer_id.to_string(), &self_peer_token(dst_peer_id))
+                .map(|record| record.sweep_plan(&[peer_listener]))
+        };
+        let strategy = {
+            let ledger = self.hard_hard_ledger.lock().await;
+            ledger
+                .by_token(&dst_peer_id.to_string(), &self_peer_token(dst_peer_id))
+                .and_then(|record| record.coordinated_plan.as_ref())
+                .and_then(|plan| plan.agreement)
+                .map(|agreement| agreement.strategy)
+        };
         tracing::debug!(
             dst_peer_id = ?dst_peer_id,
             ?my_nat,
             ?peer_listener,
-            "hard-hard strategy selection: birthday window"
+            ?strategy,
+            has_plan = plan.is_some_and(|p| p.is_some()),
+            "hard-hard strategy selection"
         );
+
+        // FixedAnchor: hammer the single agreed endpoint on every socket. This
+        // is the cheap case and must not consume the birthday budget.
+        if strategy == Some(super::hard_hard::HardHardProbeStrategy::FixedAnchor) {
+            return Some(
+                self.run_fixed_anchor_window(dst_peer_id, peer_listener, deadline)
+                    .await,
+            );
+        }
+
+        // Predictable: the caller's regular sweep already uses the phase-ordered
+        // targets via `sweep_plan`, so do not duplicate it here.
+        if strategy == Some(super::hard_hard::HardHardProbeStrategy::Predictable) {
+            return None;
+        }
+
         let level = super::hard_hard::HARD_HARD_MAX_BIRTHDAY_TARGETS;
-        let token = format!("hh-{dst_peer_id:08x}");
-        let deadline = super::hard_hard::sweep_deadline();
         // The peer's bound port is the only one we know it listens on; the rest
         // of the window is scanned around it.
         let observed = [peer_listener.port()];
+        // Evaluate the fences this layer can actually observe. A session that
+        // left the ledger is upstream's `session_retired`; one owned by another
+        // task means this wave is redundant. Evaluated once, before the window,
+        // because our own sweep marks the session Sweeping while it runs.
+        let stop: Option<super::hard_hard::SweepStopReason> = {
+            let ledger = self.hard_hard_ledger.lock().await;
+            match ledger.by_token(&dst_peer_id.to_string(), &token) {
+                // No session at all is not "retired": this path also runs when
+                // the ledger never admitted the pair, and stopping there would
+                // skip the sweep entirely.
+                None => None,
+                Some(record) => match record.state {
+                    super::hard_hard::HardHardSessionState::Sweeping => {
+                        Some(super::hard_hard::SweepStopReason::WinnerSelected)
+                    }
+                    super::hard_hard::HardHardSessionState::Retiring => {
+                        Some(super::hard_hard::SweepStopReason::SessionRetired)
+                    }
+                    super::hard_hard::HardHardSessionState::AwaitingPeer => None,
+                },
+            }
+        };
         let result = self
             .run_birthday_window(
                 dst_peer_id,
@@ -588,6 +742,7 @@ where
                 // task already stops on its own signal.
                 &super::hard_hard::SessionCancellation::new(),
                 deadline,
+                stop,
             )
             .await
             .unwrap_or_else(|err| {
@@ -596,6 +751,98 @@ where
             });
         let _ = agreed_start_at_ms;
         Some(result)
+    }
+
+    /// Fixed-anchor sweep: every socket hammers the one endpoint both sides
+    /// agreed on. Ported from upstream's `HardHardWindowStrategy::FixedAnchor`
+    /// branch, which is *not* a birthday window and must not spend its budget.
+    async fn run_fixed_anchor_window(
+        &self,
+        dst_peer_id: PeerId,
+        anchor: SocketAddr,
+        deadline: std::time::Duration,
+    ) -> Option<UdpPunchSocket> {
+        use super::hard_hard::{
+            HardHardProbePacer, hard_hard_birthday_wave_count,
+            hard_hard_fixed_anchor_wave_assignments,
+        };
+
+        if anchor.port() == 0 {
+            tracing::debug!(
+                ?dst_peer_id,
+                "fixed-anchor strategy with a zero anchor port"
+            );
+            return None;
+        }
+        let udp_array = self.sym_to_cone_client.prepare_udp_array().await.ok()?;
+        let socket_count = udp_array.socket_count();
+        let assignments = hard_hard_fixed_anchor_wave_assignments(socket_count, anchor);
+        if assignments.is_empty() {
+            tracing::debug!(
+                ?dst_peer_id,
+                socket_count,
+                anchor = ?anchor,
+                "fixed-anchor plan rejected"
+            );
+            return None;
+        }
+        let waves = hard_hard_birthday_wave_count(socket_count);
+        tracing::debug!(
+            ?dst_peer_id,
+            socket_count,
+            waves,
+            anchor = ?anchor,
+            "hard-hard fixed-anchor window planned"
+        );
+
+        let tid: u32 = rand::thread_rng().r#gen();
+        let packet = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
+        udp_array.add_interest_tid(tid);
+        let pacer = std::sync::Arc::new(HardHardProbePacer::with_window(deadline));
+
+        for _ in 0..waves {
+            for (socket_position, targets) in assignments.iter().enumerate() {
+                for target in targets {
+                    if !pacer.wait_turn().await {
+                        break;
+                    }
+                    if let Err(err) = udp_array
+                        .send_from_index(socket_position, &packet, *target)
+                        .await
+                    {
+                        tracing::trace!(?target, ?err, "fixed-anchor send failed");
+                    }
+                }
+            }
+        }
+
+        // Collect the same way the birthday window does: the reply arrives on
+        // whichever socket the peer hit.
+        let collect_until = std::time::Instant::now()
+            + core::time::Duration::from_millis(super::hard_hard::BIRTHDAY_COLLECT_DELAY_MS);
+        let mut result = None;
+        loop {
+            if let Some(socket) = udp_array.try_fetch_punched_socket(tid)
+                && let Ok(socket) = self
+                    .runtime
+                    .connect_with_socket(socket.socket.clone(), anchor)
+                    .await
+            {
+                tracing::info!(
+                    ?dst_peer_id,
+                    anchor = ?anchor,
+                    "hard-hard fixed-anchor window landed"
+                );
+                result = Some(socket);
+                break;
+            }
+            if std::time::Instant::now() >= collect_until {
+                break;
+            }
+            crate::foundation::time::sleep(core::time::Duration::from_millis(25)).await;
+        }
+        udp_array.remove_interest_tid(tid);
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1292,25 +1539,33 @@ where
                     now_ms,
                     &remote_candidates,
                 ) {
-                    // Use the four-fence admission before the synchronized send:
-                    // plan present, not already direct, punch window usable.
-                    let admitted = record.coordinated_plan.as_ref().map(|plan| {
-                        ledger
-                            .admit(
-                                &task_info.dst_peer_id.to_string(),
-                                &token,
-                                plan,
-                                1,
-                                1,
-                                false,
-                                now_ms,
-                                start_at_ms,
-                            )
-                            .is_ok()
-                    });
+                    // Four-fence admission *after* the record exists: `admit`
+                    // validates the stored plan by looking it up by token, so
+                    // calling it before `insert` always failed with
+                    // `plan_unavailable` and the session silently never entered
+                    // the ledger. That was invisible until the birthday sweep
+                    // started consulting `by_token` for its stop conditions.
+                    ledger.insert(record);
+                    let admitted = ledger
+                        .by_token(&task_info.dst_peer_id.to_string(), &token)
+                        .and_then(|record| record.coordinated_plan.as_ref())
+                        .map(|plan| {
+                            ledger
+                                .admit(
+                                    &task_info.dst_peer_id.to_string(),
+                                    &token,
+                                    plan,
+                                    1,
+                                    1,
+                                    false,
+                                    now_ms,
+                                    start_at_ms,
+                                )
+                                .is_ok()
+                        })
+                        .unwrap_or(false);
                     match admitted {
-                        Some(true) => {
-                            ledger.insert(record);
+                        true => {
                             // Bind the agreed start into the ledger (SYNC
                             // deadline bound to the transcript) so a late or
                             // forged start cannot reactivate the session.
@@ -1332,39 +1587,62 @@ where
                             tracing::debug!(
                                 dst_peer_id = ?task_info.dst_peer_id,
                                 activated,
+                                start_at_ms,
                                 "hard-hard session start activation"
                             );
+                            if !activated
+                                && let Some(rec) =
+                                    ledger.by_token(&task_info.dst_peer_id.to_string(), &token)
+                                && let Some(p) = rec.coordinated_plan.as_ref()
+                            {
+                                tracing::debug!(
+                                    dst_peer_id = ?task_info.dst_peer_id,
+                                    initiator = rec.initiator,
+                                    ready_received = p.ready_received,
+                                    ready_ack_received = p.ready_ack_received,
+                                    start_ack_queued = p.start_ack_queued,
+                                    start_ack_received = p.start_ack_received,
+                                    deadline = p.canonical_server_deadline,
+                                    state = ?rec.state,
+                                    "hard-hard activation rejected"
+                                );
+                            }
                             ledger.mark_sweeping(&task_info.dst_peer_id.to_string(), &token);
                         }
-                        Some(false) => {
+                        false => {
                             // Report the specific admission fence that rejected
                             // the claim (ported `ClaimFailure::label`).
                             let reason = ledger
-                                .admit(
-                                    &task_info.dst_peer_id.to_string(),
-                                    &token,
-                                    record.coordinated_plan.as_ref().unwrap(),
-                                    1,
-                                    1,
-                                    false,
-                                    now_ms,
-                                    start_at_ms,
-                                )
-                                .err()
-                                .map(|failure| match failure {
-                                    super::hard_hard::ClaimFailure::GenerationQuotaUnavailable => {
-                                        "generation_quota_unavailable"
-                                    }
-                                    other => other.label(),
+                                .by_token(&task_info.dst_peer_id.to_string(), &token)
+                                .and_then(|record| record.coordinated_plan.as_ref())
+                                .map(|plan| {
+                                    ledger
+                                        .admit(
+                                            &task_info.dst_peer_id.to_string(),
+                                            &token,
+                                            plan,
+                                            1,
+                                            1,
+                                            false,
+                                            now_ms,
+                                            start_at_ms,
+                                        )
+                                        .err()
+                                        .map(|failure| match failure {
+                                            super::hard_hard::ClaimFailure::GenerationQuotaUnavailable => {
+                                                "generation_quota_unavailable"
+                                            }
+                                            other => other.label(),
+                                        })
+                                        .unwrap_or("unknown")
                                 })
-                                .unwrap_or("unknown");
+                                .unwrap_or("no_session");
                             tracing::debug!(
                                 dst_peer_id = ?task_info.dst_peer_id,
                                 reason,
                                 "hard-hard session not admitted into ledger"
                             );
                         }
-                        None => {}
                     }
                 }
                 drop(ledger);
