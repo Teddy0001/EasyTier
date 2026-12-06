@@ -416,6 +416,15 @@ where
         // evaluates the stop conditions once and passes the verdict in. This
         // keeps the future `Send` (a `dyn Fn` would not be).
         stop: Option<super::hard_hard::SweepStopReason>,
+        // The socket of the listener we already warmed toward the peer. It joins
+        // the sweep array so the mapping we primed is the mapping we send from;
+        // a fresh socket would get a different NAT mapping and strict filtering
+        // would drop its replies.
+        //
+        // Only the socket is passed, not the whole listener: `UdpPunchAcceptor`
+        // is not `Sync`, and holding the listener across an await would make
+        // this future non-`Send`.
+        primed_socket: &Arc<R::Socket>,
     ) -> anyhow::Result<Option<UdpPunchSocket>> {
         use super::hard_hard::{
             HardHardProbePacer, hard_hard_birthday_candidates, hard_hard_birthday_packets_planned,
@@ -425,6 +434,10 @@ where
         // One array for the whole window: every wave reuses the same sockets so
         // the NAT keeps the mappings the earlier waves opened.
         let udp_array = self.sym_to_cone_client.prepare_udp_array().await?;
+
+        if let Err(err) = udp_array.add_new_socket(primed_socket.clone()).await {
+            tracing::debug!(?err, "hard-hard: primed listener not added to sweep array");
+        }
         let attached = udp_array.socket_count();
 
         // Exact socket snapshot: every bound socket is attached and usable, and
@@ -649,21 +662,62 @@ where
         // listener's mapping stays pinned to the STUN server otherwise, and
         // every probe we send is dropped -- measured as `inbound_admit=0` with
         // ~257 filter drops per run.
-        let requester_mapped_addr = self.stun.get_udp_port_mapping(0).await.ok();
-        let listener = self
-            .signaling
-            .select_punch_listener(
-                dst_peer_id,
-                super::SelectPunchListener {
-                    force_new: false,
-                    prefer_port_mapping: true,
-                    transaction_id: None,
-                    requester_mapped_addr,
-                },
-            )
-            .await
-            .ok()?;
-        let peer_listener = listener.listener_mapped_addr;
+        // Create our own punch listener FIRST so we can advertise its real
+        // mapping. The peer then warms *its* listener toward ours, which is what
+        // creates the listener-to-listener pair strict filtering requires: a
+        // NAT only admits a reply whose source equals the mapping's destination,
+        // so both listeners must have sent to each other.
+        //
+        // The listener owns a `dyn UdpPunchAcceptor` which is not `Sync`, so it
+        // is created inside its own spawned task and only the `Send` pieces
+        // (socket + mapped address) come back. Holding the listener across an
+        // await here would make `sym_to_sym`'s future non-`Send`.
+        let primed = {
+            let runtime = self.runtime.clone();
+            let signaling = self.signaling.clone();
+            let dst = dst_peer_id;
+            let join = tokio::spawn(async move {
+                let local = runtime.create_listener(true).await.ok()?;
+                let mapped = local.mapped_addr;
+                let socket = local.socket.clone();
+                // Hand the peer a request that advertises our listener, so it
+                // warms its side toward us.
+                let resp = signaling
+                    .select_punch_listener(
+                        dst,
+                        super::SelectPunchListener {
+                            force_new: false,
+                            prefer_port_mapping: true,
+                            transaction_id: None,
+                            requester_mapped_addr: Some(mapped),
+                        },
+                    )
+                    .await
+                    .ok()?;
+                Some((socket, mapped, resp.listener_mapped_addr))
+            });
+            join.await.unwrap_or_default()
+        };
+        let (primed_socket_ref, local_mapped, peer_listener) = primed?;
+
+        // Complete the other half locally: our listener -> peer's listener, so
+        // both NAT mappings point at each other.
+        {
+            use crate::socket::udp::VirtualUdpSocket as _;
+            let tid: u32 = rand::thread_rng().r#gen();
+            let probe = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
+            let warmed = primed_socket_ref
+                .send_to(&probe, peer_listener)
+                .await
+                .is_ok();
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                ?local_mapped,
+                ?peer_listener,
+                warmed,
+                "hard-hard primed listener pair"
+            );
+        }
         // Must match the ledger key (`self_peer_token`), otherwise `by_token`
         // misses and the sweep thinks its own session was retired.
         let token = self_peer_token(dst_peer_id);
@@ -774,6 +828,7 @@ where
                 &super::hard_hard::SessionCancellation::new(),
                 deadline,
                 stop,
+                &primed_socket_ref,
             )
             .await
             .unwrap_or_else(|err| {
