@@ -72,6 +72,25 @@ where
     S: VirtualUdpSocket,
 {
     async fn get_udp_port_mapping_with_socket(&self, socket: Arc<S>) -> anyhow::Result<SocketAddr>;
+
+    /// Resolve the *next* public endpoint `socket` will be allocated.
+    ///
+    /// A single mapping probe returns the port the probe itself just created,
+    /// whose NAT destination is the STUN server. Under strict address+port-
+    /// dependent filtering a peer punch aimed at that port is then dropped,
+    /// because the mapping only admits the STUN server as a source. Probes at
+    /// distinct destinations advance the allocator, so measuring two of them
+    /// reveals the stride and the following allocation can be predicted — and
+    /// that is the mapping the subsequent peer-directed warm will create.
+    ///
+    /// The default keeps the single-probe behaviour (no NAT stride info), so
+    /// runtimes that do not track allocation order are unaffected.
+    async fn get_udp_next_port_mapping_with_socket(
+        &self,
+        socket: Arc<S>,
+    ) -> anyhow::Result<SocketAddr> {
+        self.get_udp_port_mapping_with_socket(socket).await
+    }
 }
 
 pub struct StunInfoCollector<R, D: ?Sized>
@@ -598,6 +617,84 @@ where
             }
         }
         anyhow::bail!("no UDP STUN mapping found")
+    }
+
+    /// Measure the socket's allocation stride, then return the endpoint it will
+    /// be given on its *next* outbound. See the trait doc for why this matters
+    /// under strict address+port-dependent filtering.
+    async fn get_udp_next_port_mapping_with_socket(
+        &self,
+        socket: Arc<<R as VirtualUdpSocketFactory>::Socket>,
+    ) -> anyhow::Result<SocketAddr> {
+        self.start_stun_routine();
+        let mut servers = self
+            .udp_nat_test_result
+            .read()
+            .unwrap()
+            .clone()
+            .map(|result| result.collect_available_stun_server())
+            .unwrap_or_default();
+        if servers.is_empty() {
+            let mut resolver = HostResolverIter::new(
+                self.dns.clone(),
+                self.udp_socket_context
+                    .clone()
+                    .with_ip_version(IpVersion::V4),
+                self.stun_servers.read().unwrap().clone(),
+                2,
+                false,
+            );
+            while let Some(addr) = resolver.next().await {
+                if !servers.contains(&addr) {
+                    servers.push(addr);
+                }
+                if servers.len() >= 3 {
+                    break;
+                }
+            }
+        }
+
+        // Probe at least two distinct destinations so the allocator advances
+        // and its stride is observable from consecutive mapped ports.
+        let mut ports: Vec<u16> = Vec::new();
+        let mut public_ip: Option<IpAddr> = None;
+        for server in servers.into_iter().take(3) {
+            match udp_bind_request(socket.clone(), server).await {
+                Ok(response) => {
+                    if let Some(mapped_addr) = response.mapped_socket_addr {
+                        public_ip = Some(mapped_addr.ip());
+                        ports.push(mapped_addr.port());
+                    }
+                }
+                Err(error) => tracing::warn!(?server, ?error, "stun bind request failed"),
+            }
+            if ports.len() >= 3 {
+                break;
+            }
+        }
+        let ip = public_ip.ok_or_else(|| anyhow::anyhow!("no UDP STUN mapping found"))?;
+        let last = *ports
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("no UDP STUN mapping found"))?;
+        // The stride is the wrap-normalised forward difference of the last two
+        // observed ports (P2WLAN `modular_difference` / `modular_add` over the
+        // 16-bit port ring). With fewer than two samples there is no stride to
+        // learn, so the last observed port is the best estimate.
+        let next = if ports.len() >= 2 {
+            let prev = ports[ports.len() - 2];
+            let raw = i32::from(last) - i32::from(prev);
+            let step = if raw > 32767 {
+                raw - 65536
+            } else if raw < -32768 {
+                raw + 65536
+            } else {
+                raw
+            };
+            (i64::from(last) + i64::from(step)).rem_euclid(65_536) as u16
+        } else {
+            last
+        };
+        Ok(SocketAddr::new(ip, next))
     }
 }
 

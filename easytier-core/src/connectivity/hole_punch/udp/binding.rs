@@ -63,8 +63,14 @@ where
         None
     };
 
+    // Advertise the endpoint the socket will be allocated on its *next*
+    // outbound, not the one the measurement probes already consumed. Under
+    // strict address+port-dependent filtering the measured mapping's only
+    // admitted source is the STUN server, so a peer punch aimed at it is
+    // dropped; the following peer-directed datagram allocates a fresh mapping
+    // whose destination is that peer, and *that* is the one to hand out.
     let mapped_addr = stun
-        .get_udp_port_mapping_with_socket(socket)
+        .get_udp_next_port_mapping_with_socket(socket)
         .await
         .with_context(|| format!("resolve udp public addr for {local_listener}"))?;
     if let Some(lease) = &port_mapping_lease {
