@@ -444,33 +444,18 @@ where
         // will punch, so the local connector must warm exactly it and sweep from
         // the same socket; a fresh socket would carry a different NAT mapping,
         // whose replies strict filtering drops.
-        //
-        // The endpoint must be re-measured now, immediately before the warm
-        // below. The NAT port allocator is shared, so any send between listener
-        // creation and this warm advances it; measuring here keeps the advertised
-        // port equal to the mapping the warm actually creates.
-        let advertised = match self
-            .common
-            .runtime
-            .resolve_udp_next_port(selected.socket.clone())
-            .await
-        {
-            Some(next) => next,
-            None => selected.mapped_addr,
-        };
         self.common
             .runtime
-            .set_primary_punch_listener(advertised, selected.socket.clone())
+            .set_primary_punch_listener(selected.mapped_addr, selected.socket.clone())
             .await;
         tracing::debug!(
-            primary = ?advertised,
-            created = ?selected.mapped_addr,
+            primary = ?selected.mapped_addr,
             "select_punch_listener published primary listener"
         );
 
         if let Some(transaction_id) = request.transaction_id {
             self.common
-                .prepare_hole_punch(&advertised, transaction_id)
+                .prepare_hole_punch(&selected.mapped_addr, transaction_id)
                 .await
                 .map_err(Self::anyhow_to_signal_error)?;
         }
@@ -483,7 +468,7 @@ where
         // strict-filtered punches land -- without weakening any filter.
         if let Some(requester) = request.requester_mapped_addr {
             self.common
-                .warm_listener_toward(&advertised, requester)
+                .warm_listener_toward(&selected.mapped_addr, requester)
                 .await;
         }
 
