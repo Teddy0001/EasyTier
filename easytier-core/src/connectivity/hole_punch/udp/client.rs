@@ -590,11 +590,17 @@ where
     ) -> UdpHolePunchClientResult<Option<UdpPunchSocket>> {
         let udp_array = self.prepare_udp_array().await?;
 
-        // Our own observed public endpoint, so the peer can warm its listener
-        // toward us before we start punching. Without it the listener's mapping
-        // stays pinned to the STUN server and strict filtering drops every
-        // probe we send.
-        let requester_mapped_addr = self.stun.get_udp_port_mapping(0).await.ok();
+        // Our own punchable endpoint, so the peer can warm its listener toward
+        // us before we start punching. Use the *published listener* endpoint
+        // (the mapping our own server hands out) rather than a throwaway STUN
+        // socket: the peer warms toward whatever we send here, and under strict
+        // address+port-dependent filtering that mapping's only admitted source
+        // becomes this exact address. A random STUN port is not the address we
+        // punch from, so the reciprocal mapping never forms.
+        let requester_mapped_addr = self
+            .runtime
+            .primary_punch_listener()
+            .or(self.stun.get_udp_port_mapping(0).await.ok());
 
         let resp = self
             .signaling

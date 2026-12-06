@@ -443,6 +443,20 @@ pub trait UdpHolePunchRuntime: Send + Sync + 'static {
     async fn primary_punch_listener_socket(&self) -> Option<Arc<Self::Socket>> {
         None
     }
+
+    /// The published listener endpoint and socket as one consistent pair.
+    ///
+    /// The connector uses the address to tell the peer where to warm and the
+    /// socket to warm from. Reading the two separately lets a republish (a
+    /// concurrent `select_punch_listener`) interleave them, so the peer warms
+    /// toward one mapping while we punch from another and no reciprocal pair
+    /// forms. Default derives the pair from the two accessors for runtimes that
+    /// override only those.
+    async fn primary_punch_listener_pair(&self) -> Option<(SocketAddr, Arc<Self::Socket>)> {
+        let addr = self.primary_punch_listener()?;
+        let socket = self.primary_punch_listener_socket().await?;
+        Some((addr, socket))
+    }
 }
 
 #[async_trait]

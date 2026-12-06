@@ -438,6 +438,13 @@ where
             .and_then(|slot| slot.as_ref().map(|(_, socket)| socket.clone()))
     }
 
+    async fn primary_punch_listener_pair(&self) -> Option<(SocketAddr, Arc<Self::Socket>)> {
+        self.primary_punch_listener
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
     async fn bind_udp(&self, options: UdpBindOptions) -> anyhow::Result<Arc<Self::Socket>> {
         self.host.bind_udp(options).await
     }

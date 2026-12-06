@@ -435,7 +435,7 @@ where
         // the NAT keeps the mappings the earlier waves opened.
         let udp_array = self.sym_to_cone_client.prepare_udp_array().await?;
 
-        if let Err(err) = udp_array.add_new_socket(primed_socket.clone()).await {
+        if let Err(err) = udp_array.add_send_only_socket(primed_socket.clone()).await {
             tracing::debug!(?err, "hard-hard: primed listener not added to sweep array");
         }
         let attached = udp_array.socket_count();
@@ -670,7 +670,17 @@ where
         // gave a different mapping (`16012` primed vs the `16009` the peer
         // actually targeted), so the warm was useless and strict
         // address+port-dependent filtering dropped every probe.
-        let requester_mapped_addr = self.runtime.primary_punch_listener();
+        // Read the published listener endpoint and socket as one consistent
+        // pair. Reading them separately let a concurrent republish desync them:
+        // the peer would warm toward one mapping while we punched from another,
+        // and no reciprocal pair formed (observed as intermittent strict
+        // timeouts with the advertised port owned by a different socket).
+        let (requester_mapped_addr, primed_pair) = {
+            match self.runtime.primary_punch_listener_pair().await {
+                Some(pair) => (Some(pair.0), Some(pair.1)),
+                None => (self.runtime.primary_punch_listener(), None),
+            }
+        };
         let peer_listener = self
             .signaling
             .select_punch_listener(
@@ -686,9 +696,13 @@ where
             .ok()?
             .listener_mapped_addr;
 
-        // The listener our server just published.
+        // The listener our server just published. Prefer the pair captured
+        // above; fall back to the accessor if the pair was not available.
         use crate::socket::udp::VirtualUdpSocket as _;
-        let primed_socket_ref = self.runtime.primary_punch_listener_socket().await?;
+        let primed_socket_ref = match primed_pair {
+            Some(socket) => socket,
+            None => self.runtime.primary_punch_listener_socket().await?,
+        };
         let local_mapped = primed_socket_ref.local_addr().ok();
 
         // Complete the other half locally: our listener -> peer's listener, so

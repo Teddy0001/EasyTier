@@ -121,12 +121,26 @@ where
         self.sockets.len()
     }
 
+    /// Register a socket the window may *send from* only, without spawning the
+    /// array's receive loop.
+    ///
+    /// Needed for the primed punch listener: its fd is already owned by the
+    /// session-layer accept loop that turns an inbound mux-connect into a
+    /// transport. A second reader here would race that loop and silently
+    /// discard the connect (measured: the advertised listener received packets
+    /// but produced zero connections). Sending from the same fd still opens the
+    /// NAT mapping toward the peer, which is all the strict crossing needs.
+    pub async fn add_send_only_socket(&self, socket: Arc<R::Socket>) -> anyhow::Result<()> {
+        let local_addr = socket.local_addr()?;
+        self.sockets.insert(local_addr, socket);
+        Ok(())
+    }
+
     pub async fn add_new_socket(&self, socket: Arc<R::Socket>) -> anyhow::Result<()> {
         let socket_map = self.sockets.clone();
         let local_addr = socket.local_addr()?;
         let tid_to_socket = self.tid_to_socket.clone();
-        socket_map.insert(local_addr, socket.clone());
-        self.tasks.lock().unwrap().spawn(
+        socket_map.insert(local_addr, socket.clone());        self.tasks.lock().unwrap().spawn(
             async move {
                 let socket_map_guard = RemoveSocketOnDrop {
                     sockets: socket_map,
