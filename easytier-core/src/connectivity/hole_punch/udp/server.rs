@@ -435,16 +435,13 @@ where
             })?;
 
         // Publish the endpoint we just handed to the requester, *and* its
-        // socket. That listener is the only mapping the peer will punch, so the
-        // local connector must warm exactly it and sweep from the same socket;
-        // a fresh socket would carry a different NAT mapping, whose replies
-        // strict filtering drops.
+        // socket, in one atomic step. That listener is the only mapping the peer
+        // will punch, so the local connector must warm exactly it and sweep from
+        // the same socket; a fresh socket would carry a different NAT mapping,
+        // whose replies strict filtering drops.
         self.common
             .runtime
-            .set_primary_punch_listener(selected.mapped_addr);
-        self.common
-            .runtime
-            .set_primary_punch_listener_socket(selected.socket.clone())
+            .set_primary_punch_listener(selected.mapped_addr, selected.socket.clone())
             .await;
         tracing::debug!(
             primary = ?selected.mapped_addr,
