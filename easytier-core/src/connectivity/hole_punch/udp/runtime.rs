@@ -408,6 +408,33 @@ pub trait UdpHolePunchRuntime: Send + Sync + 'static {
         socket: Arc<Self::Socket>,
         remote: SocketAddr,
     ) -> anyhow::Result<UdpPunchSocket>;
+
+    /// Remember the endpoint of the local punch listener peers will target.
+    ///
+    /// The connector must warm *this* listener, not one it creates itself: the
+    /// RPC server hands this endpoint to peers via `select_punch_listener`, so
+    /// it is the only mapping a peer will punch. Warming anything else leaves
+    /// the real listener pinned to the STUN server and strict
+    /// address+port-dependent filtering drops every probe.
+    fn set_primary_punch_listener(&self, _addr: SocketAddr) {}
+
+    /// Publish the listener socket alongside its endpoint, so
+    /// [`Self::primary_punch_listener_socket`] can hand it to the sweep.
+    async fn set_primary_punch_listener_socket(&self, _socket: Arc<Self::Socket>) {}
+
+    /// The endpoint recorded by [`Self::set_primary_punch_listener`], if any.
+    fn primary_punch_listener(&self) -> Option<SocketAddr> {
+        None
+    }
+
+    /// The socket of the listener at [`Self::primary_punch_listener`], if any.
+    ///
+    /// Needed so the sweep can send *from* the mapping a peer is targeting.
+    /// Default `None` keeps runtimes that do not track a primary listener
+    /// working unchanged.
+    async fn primary_punch_listener_socket(&self) -> Option<Arc<Self::Socket>> {
+        None
+    }
 }
 
 #[async_trait]

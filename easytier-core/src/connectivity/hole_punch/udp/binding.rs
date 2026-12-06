@@ -274,6 +274,12 @@ where
     platform: Option<Arc<dyn UdpPortMappingPlatform>>,
     events: Arc<dyn crate::events::CoreEventSink>,
     socket_context: SocketContext,
+    /// Endpoint of the local punch listener peers will target, published by the
+    /// RPC server so the connector warms exactly the mapping a peer can reach.
+    primary_punch_listener: std::sync::Mutex<Option<SocketAddr>>,
+    /// The socket of that listener, so the sweep can send from the same mapping
+    /// rather than a fresh one strict filtering would reject.
+    primary_punch_listener_socket: std::sync::Mutex<Option<Arc<HostUdpSocket<H>>>>,
 }
 
 impl<H, P> CoreUdpHolePunchRuntime<H, P>
@@ -297,6 +303,8 @@ where
             platform,
             events,
             socket_context,
+            primary_punch_listener: std::sync::Mutex::new(None),
+            primary_punch_listener_socket: std::sync::Mutex::new(None),
         }
     }
 
@@ -401,6 +409,32 @@ where
 
     fn socket_context(&self) -> SocketContext {
         self.socket_context.clone()
+    }
+
+    fn set_primary_punch_listener(&self, addr: SocketAddr) {
+        if let Ok(mut slot) = self.primary_punch_listener.lock() {
+            slot.replace(addr);
+        }
+    }
+
+    fn primary_punch_listener(&self) -> Option<SocketAddr> {
+        self.primary_punch_listener
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+    }
+
+    async fn set_primary_punch_listener_socket(&self, socket: Arc<Self::Socket>) {
+        if let Ok(mut slot) = self.primary_punch_listener_socket.lock() {
+            slot.replace(socket);
+        }
+    }
+
+    async fn primary_punch_listener_socket(&self) -> Option<Arc<Self::Socket>> {
+        self.primary_punch_listener_socket
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     async fn bind_udp(&self, options: UdpBindOptions) -> anyhow::Result<Arc<Self::Socket>> {

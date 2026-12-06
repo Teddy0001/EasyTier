@@ -434,6 +434,23 @@ where
                 UdpHolePunchSignalError::RemoteRejected("no listener available".into())
             })?;
 
+        // Publish the endpoint we just handed to the requester, *and* its
+        // socket. That listener is the only mapping the peer will punch, so the
+        // local connector must warm exactly it and sweep from the same socket;
+        // a fresh socket would carry a different NAT mapping, whose replies
+        // strict filtering drops.
+        self.common
+            .runtime
+            .set_primary_punch_listener(selected.mapped_addr);
+        self.common
+            .runtime
+            .set_primary_punch_listener_socket(selected.socket.clone())
+            .await;
+        tracing::debug!(
+            primary = ?selected.mapped_addr,
+            "select_punch_listener published primary listener"
+        );
+
         if let Some(transaction_id) = request.transaction_id {
             self.common
                 .prepare_hole_punch(&selected.mapped_addr, transaction_id)

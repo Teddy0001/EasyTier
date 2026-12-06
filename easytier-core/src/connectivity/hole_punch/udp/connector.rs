@@ -662,43 +662,34 @@ where
         // listener's mapping stays pinned to the STUN server otherwise, and
         // every probe we send is dropped -- measured as `inbound_admit=0` with
         // ~257 filter drops per run.
-        // Create our own punch listener FIRST so we can advertise its real
-        // mapping. The peer then warms *its* listener toward ours, which is what
-        // creates the listener-to-listener pair strict filtering requires: a
-        // NAT only admits a reply whose source equals the mapping's destination,
-        // so both listeners must have sent to each other.
+        // Ask the peer where it listens. Serving this request also makes *our*
+        // RPC server publish the listener it handed out, so the runtime now
+        // knows the exact mapping a peer will punch.
         //
-        // The listener owns a `dyn UdpPunchAcceptor` which is not `Sync`, so it
-        // is created inside its own spawned task and only the `Send` pieces
-        // (socket + mapped address) come back. Holding the listener across an
-        // await here would make `sym_to_sym`'s future non-`Send`.
-        let primed = {
-            let runtime = self.runtime.clone();
-            let signaling = self.signaling.clone();
-            let dst = dst_peer_id;
-            let join = tokio::spawn(async move {
-                let local = runtime.create_listener(true).await.ok()?;
-                let mapped = local.mapped_addr;
-                let socket = local.socket.clone();
-                // Hand the peer a request that advertises our listener, so it
-                // warms its side toward us.
-                let resp = signaling
-                    .select_punch_listener(
-                        dst,
-                        super::SelectPunchListener {
-                            force_new: false,
-                            prefer_port_mapping: true,
-                            transaction_id: None,
-                            requester_mapped_addr: Some(mapped),
-                        },
-                    )
-                    .await
-                    .ok()?;
-                Some((socket, mapped, resp.listener_mapped_addr))
-            });
-            join.await.unwrap_or_default()
-        };
-        let (primed_socket_ref, local_mapped, peer_listener) = primed?;
+        // We must warm and sweep from *that* listener. Creating one of our own
+        // gave a different mapping (`16012` primed vs the `16009` the peer
+        // actually targeted), so the warm was useless and strict
+        // address+port-dependent filtering dropped every probe.
+        let requester_mapped_addr = self.runtime.primary_punch_listener();
+        let peer_listener = self
+            .signaling
+            .select_punch_listener(
+                dst_peer_id,
+                super::SelectPunchListener {
+                    force_new: false,
+                    prefer_port_mapping: true,
+                    transaction_id: None,
+                    requester_mapped_addr,
+                },
+            )
+            .await
+            .ok()?
+            .listener_mapped_addr;
+
+        // The listener our server just published.
+        use crate::socket::udp::VirtualUdpSocket as _;
+        let primed_socket_ref = self.runtime.primary_punch_listener_socket().await?;
+        let local_mapped = primed_socket_ref.local_addr().ok();
 
         // Complete the other half locally: our listener -> peer's listener, so
         // both NAT mappings point at each other.
