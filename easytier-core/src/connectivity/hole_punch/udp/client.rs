@@ -598,10 +598,11 @@ where
         // left the peer's warm pinned to a mapping we never punch from.
         let requester_mapped_addr = match self.signaling.ensure_local_punch_listener().await {
             Some(addr) => Some(addr),
-            None => self
-                .runtime
-                .primary_punch_listener()
-                .or(self.stun.get_udp_port_mapping(0).await.ok()),
+            None => self.runtime.primary_punch_listener().or(self
+                .stun
+                .get_udp_port_mapping(0)
+                .await
+                .ok()),
         };
 
         let resp = self

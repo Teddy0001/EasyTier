@@ -80,7 +80,7 @@ pub(crate) use rendezvous::{
     MICRO_WINDOW_INTERVAL, MICRO_WINDOW_MAX_TARGETS, MicroWindow, RELAY_ASSISTED_PUNCH_LEAD,
     deadline_is_stale, micro_window_targets, relay_assisted_delay, relay_assisted_punch_at_ms,
 };
-pub(crate) use rpc::{UdpHolePunchInboundEnsure, UdpHolePunchRpcSource};
+pub(crate) use rpc::UdpHolePunchRpcSource;
 pub(crate) use runtime::{
     ExchangeHardHardPlan, ExchangeHardHardPlanResponse, ProtocolUdpHolePunchTransportSink,
     SelectPunchListener, SelectPunchListenerResponse, SendPunchPacketBothEasySym,

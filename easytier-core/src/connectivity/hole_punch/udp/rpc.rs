@@ -271,13 +271,6 @@ impl<P> PeerRpcUdpHolePunchSignaling<P>
 where
     P: UdpHolePunchRpcSource,
 {
-    pub(super) fn new(rpc_source: Arc<P>) -> Self {
-        Self {
-            rpc_source,
-            local_inbound: None,
-        }
-    }
-
     pub(super) fn with_local_inbound(
         rpc_source: Arc<P>,
         local_inbound: Arc<dyn UdpHolePunchInboundEnsure>,

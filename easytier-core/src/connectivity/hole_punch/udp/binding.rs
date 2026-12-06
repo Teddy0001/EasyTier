@@ -421,11 +421,7 @@ where
         self.socket_context.clone()
     }
 
-    async fn set_primary_punch_listener(
-        &self,
-        addr: SocketAddr,
-        socket: Arc<Self::Socket>,
-    ) {
+    async fn set_primary_punch_listener(&self, addr: SocketAddr, socket: Arc<Self::Socket>) {
         if let Ok(mut slot) = self.primary_punch_listener.lock() {
             slot.replace((addr, socket));
         }

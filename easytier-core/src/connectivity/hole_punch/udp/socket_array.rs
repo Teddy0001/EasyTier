@@ -140,7 +140,8 @@ where
         let socket_map = self.sockets.clone();
         let local_addr = socket.local_addr()?;
         let tid_to_socket = self.tid_to_socket.clone();
-        socket_map.insert(local_addr, socket.clone());        self.tasks.lock().unwrap().spawn(
+        socket_map.insert(local_addr, socket.clone());
+        self.tasks.lock().unwrap().spawn(
             async move {
                 let socket_map_guard = RemoveSocketOnDrop {
                     sockets: socket_map,

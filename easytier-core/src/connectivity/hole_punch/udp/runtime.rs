@@ -438,12 +438,7 @@ pub trait UdpHolePunchRuntime: Send + Sync + 'static {
     /// stale address with a newer socket, and the warm would hit a listener the
     /// peer was never told about (observed as a strict-filtering timeout with
     /// the advertised port owned by a different socket).
-    async fn set_primary_punch_listener(
-        &self,
-        _addr: SocketAddr,
-        _socket: Arc<Self::Socket>,
-    ) {
-    }
+    async fn set_primary_punch_listener(&self, _addr: SocketAddr, _socket: Arc<Self::Socket>) {}
 
     /// The endpoint recorded by [`Self::set_primary_punch_listener`], if any.
     fn primary_punch_listener(&self) -> Option<SocketAddr> {
