@@ -129,6 +129,10 @@ enum HardHardRendezvous {
     /// The peer answered and both sides agreed a start.
     Agreed {
         strategy: super::HardHardProbeStrategy,
+        /// The transcript digest negotiated by the handshake. It must be the
+        /// real one: `activate_start` re-derives it and rejects a mismatch, so
+        /// refilling it with zeros made activation impossible.
+        agreement: super::hard_hard::HardHardAgreedPlan,
         start_at_ms: u64,
         /// B2: the peer's advertised candidates (empty on a legacy peer).
         remote_candidates: Vec<std::net::SocketAddr>,
@@ -1075,6 +1079,7 @@ where
         match initiator.run(&transport, now_ms).await {
             Ok(start) => HardHardRendezvous::Agreed {
                 strategy: start.strategy,
+                agreement: start.agreement,
                 start_at_ms: start.start_at_ms,
                 remote_candidates: transport.take_remote_candidates(),
             },
@@ -1136,18 +1141,19 @@ where
     }
 
     /// Build the authoritative session-ledger record for an agreed handshake.
+    #[allow(clippy::too_many_arguments)]
     fn build_hard_hard_record(
         &self,
         dst_peer_id: PeerId,
         token: &str,
-        strategy: super::HardHardProbeStrategy,
+        agreement: super::hard_hard::HardHardAgreedPlan,
         start_at_ms: u64,
         now_ms: u64,
         remote_candidates: &[std::net::SocketAddr],
     ) -> Option<super::hard_hard::HardHardSessionRecord> {
         use super::hard_hard::{
-            HardHardAgreedPlan, HardHardCoordinatedPlan, HardHardFreshSocketIdentity,
-            HardHardLedger, HardHardOfferParameters, HardHardRole,
+            HardHardCoordinatedPlan, HardHardFreshSocketIdentity, HardHardLedger,
+            HardHardOfferParameters, HardHardRole,
         };
         let offer = HardHardOfferParameters {
             socket_count: 8,
@@ -1164,10 +1170,7 @@ where
             canonical_server_deadline: start_at_ms,
             scheduled_start_ms: start_at_ms,
             forecast_first_send_deadline_ms: start_at_ms,
-            agreement: Some(HardHardAgreedPlan {
-                strategy,
-                digest: [0; 16],
-            }),
+            agreement: Some(agreement),
             ready_received: true,
             ready_ack_received: true,
             ready_retransmitted: false,
@@ -1517,6 +1520,7 @@ where
         match self.hard_hard_rendezvous(task_info.dst_peer_id).await {
             HardHardRendezvous::Agreed {
                 strategy,
+                agreement,
                 start_at_ms,
                 remote_candidates,
             } => {
@@ -1534,7 +1538,7 @@ where
                 if let Some(record) = self.build_hard_hard_record(
                     task_info.dst_peer_id,
                     &token,
-                    strategy,
+                    agreement,
                     start_at_ms,
                     now_ms,
                     &remote_candidates,
@@ -1569,16 +1573,25 @@ where
                             // Bind the agreed start into the ledger (SYNC
                             // deadline bound to the transcript) so a late or
                             // forged start cannot reactivate the session.
-                            let activated = ledger
+                            //
+                            // The digest must be *derived from the start*, not
+                            // the raw handshake agreement: `activate_start`
+                            // recomputes `start_agreement(base, start_at_ms)`
+                            // and compares, so passing the base digest always
+                            // mismatched (upstream does the same derivation in
+                            // `agreement.rs`).
+                            let base_agreement = ledger
                                 .by_token(&task_info.dst_peer_id.to_string(), &token)
                                 .and_then(|record| record.coordinated_plan.as_ref())
-                                .and_then(|plan| plan.agreement)
-                                .map(|agreement| {
+                                .and_then(|plan| plan.agreement);
+                            let activated = base_agreement
+                                .map(|base| super::hard_hard::start_agreement(base, start_at_ms))
+                                .map(|derived| {
                                     ledger.activate_start(
                                         &task_info.dst_peer_id.to_string(),
                                         &token,
                                         start_at_ms,
-                                        agreement,
+                                        derived,
                                         now_ms,
                                         None,
                                     )
