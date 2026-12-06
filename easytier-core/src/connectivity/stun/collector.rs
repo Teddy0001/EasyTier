@@ -676,21 +676,37 @@ where
         let last = *ports
             .last()
             .ok_or_else(|| anyhow::anyhow!("no UDP STUN mapping found"))?;
-        // The stride is the wrap-normalised forward difference of the last two
-        // observed ports (P2WLAN `modular_difference` / `modular_add` over the
-        // 16-bit port ring). With fewer than two samples there is no stride to
-        // learn, so the last observed port is the best estimate.
-        let next = if ports.len() >= 2 {
-            let prev = ports[ports.len() - 2];
-            let raw = i32::from(last) - i32::from(prev);
-            let step = if raw > 32767 {
+        // Only extrapolate when the allocator is plausibly sequential: two
+        // consecutive wrap-normalised deltas must agree. A high-entropy
+        // (random) allocator produces unrelated deltas, and predicting
+        // `last + stride` there would advertise a port the peer can never reach
+        // -- which is fine under lax filtering (its own mapped port is admitted)
+        // but breaks the wide sweep. Fall back to the measured port in that case.
+        let delta = |a: u16, b: u16| -> i32 {
+            let raw = i32::from(b) - i32::from(a);
+            if raw > 32767 {
                 raw - 65536
             } else if raw < -32768 {
                 raw + 65536
             } else {
                 raw
-            };
-            (i64::from(last) + i64::from(step)).rem_euclid(65_536) as u16
+            }
+        };
+        let next = if ports.len() >= 3 {
+            let d0 = delta(ports[ports.len() - 3], ports[ports.len() - 2]);
+            let d1 = delta(ports[ports.len() - 2], last);
+            if d0 != 0 && d0 == d1 {
+                (i64::from(last) + i64::from(d1)).rem_euclid(65_536) as u16
+            } else {
+                last
+            }
+        } else if ports.len() == 2 {
+            let d = delta(ports[0], last);
+            if d != 0 {
+                (i64::from(last) + i64::from(d)).rem_euclid(65_536) as u16
+            } else {
+                last
+            }
         } else {
             last
         };
