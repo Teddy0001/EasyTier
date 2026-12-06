@@ -472,6 +472,13 @@ where
         self.resolve_public_addr(socket).await
     }
 
+    async fn resolve_udp_next_port(&self, socket: Arc<Self::Socket>) -> Option<SocketAddr> {
+        self.stun
+            .get_udp_next_port_mapping_with_socket(socket)
+            .await
+            .ok()
+    }
+
     async fn create_listener(
         &self,
         _prefer_port_mapping: bool,

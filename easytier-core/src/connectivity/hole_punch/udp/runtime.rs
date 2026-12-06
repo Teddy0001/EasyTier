@@ -408,6 +408,18 @@ pub trait UdpHolePunchRuntime: Send + Sync + 'static {
         socket: Arc<Self::Socket>,
     ) -> anyhow::Result<UdpResolvedPublicAddr>;
 
+    /// Re-resolve the public endpoint `socket` will be allocated on its *next*
+    /// send, measured now.
+    ///
+    /// The NAT port allocator is shared, so any send advances it. A listener's
+    /// advertised endpoint is only the mapping its next datagram creates, so it
+    /// must be measured as close as possible to the warm send rather than at
+    /// listener creation. `None` keeps runtimes that cannot re-measure working
+    /// unchanged.
+    async fn resolve_udp_next_port(&self, _socket: Arc<Self::Socket>) -> Option<SocketAddr> {
+        None
+    }
+
     async fn create_listener(
         &self,
         prefer_port_mapping: bool,
