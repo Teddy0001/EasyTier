@@ -155,6 +155,13 @@ pub struct NatObservations {
     pub is_no_pat: bool,
     /// Whether at least two distinct STUN servers answered.
     pub multi_server: bool,
+    /// Whether at least one CHANGE-REQUEST probe was sent at all.
+    ///
+    /// Needed to tell "the server answered no change-request" (strict
+    /// filtering) apart from "we never asked" (a plain Binding probe only).
+    /// Without it the two cases are indistinguishable and strict filtering
+    /// silently degrades to the derived label.
+    pub sent_change_request: bool,
 }
 
 impl NatObservations {
@@ -270,6 +277,14 @@ impl NatCapabilities {
             F::EndpointIndependent
         } else if observations.has_port_changed_resp {
             F::AddressDependent
+        } else if observations.sent_change_request {
+            // CHANGE-REQUEST probes went out and *none* came back from a
+            // changed endpoint. That is exactly RFC 4787 address+port-dependent
+            // filtering: the NAT only admits the peer we already sent to, so an
+            // alternate observer cannot answer. Trusting the derived label here
+            // would report PortRestricted for a genuinely strict NAT and hide
+            // the fact that the both-easy-sym exchange cannot work.
+            F::AddressAndPortDependent
         } else {
             match derived_caps.filtering {
                 F::Unknown if mapping == M::EndpointIndependent => F::AddressAndPortDependent,
@@ -354,20 +369,25 @@ impl NatCapabilities {
     /// the single `udp_nat_type` label is derived.
     pub fn from_stun_info(info: &crate::proto::common::StunInfo) -> Self {
         let derived = NatType::try_from(info.udp_nat_type).unwrap_or(NatType::Unknown);
-        if let Some(confidence) = info.udp_nat_caps_confidence {
-            let confidence = confidence.min(100) as u8;
-            if confidence > 0 {
-                return Self {
-                    mapping: MappingBehavior::from_u32(info.udp_mapping_behavior.unwrap_or(0)),
-                    filtering: FilteringBehavior::from_u32(
-                        info.udp_filtering_behavior.unwrap_or(0),
-                    ),
-                    allocation: AllocationBehavior::from_u32(
-                        info.udp_allocation_behavior.unwrap_or(0),
-                    ),
-                    confidence,
-                };
-            }
+        let confidence = info.udp_nat_caps_confidence.unwrap_or(0).min(100) as u8;
+        let observed = NatCapabilities {
+            mapping: MappingBehavior::from_u32(info.udp_mapping_behavior.unwrap_or(0)),
+            filtering: FilteringBehavior::from_u32(info.udp_filtering_behavior.unwrap_or(0)),
+            allocation: AllocationBehavior::from_u32(info.udp_allocation_behavior.unwrap_or(0)),
+            confidence,
+        };
+        if confidence > 0 {
+            return observed;
+        }
+        // Confidence only expresses how *complete* the classification is. The
+        // individual axes are already measured (the CHANGE-REQUEST probes run
+        // regardless), and `filtering` in particular is the one that decides
+        // whether strict filtering forbids the both-easy-sym exchange. Dropping
+        // a known axis merely because the combined score is still 0 loses real
+        // evidence and makes strict filtering indistinguishable from an
+        // ordinary symmetric NAT.
+        if observed.filtering != FilteringBehavior::Unknown {
+            return observed;
         }
         Self::from_nat_type(derived)
     }
@@ -525,6 +545,7 @@ mod tests {
             is_open_internet: false,
             is_no_pat: false,
             multi_server: ports.len() >= 2,
+            sent_change_request: false,
         }
     }
 

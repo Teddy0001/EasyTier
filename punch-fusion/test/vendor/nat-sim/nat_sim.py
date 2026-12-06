@@ -184,11 +184,20 @@ class StunObserverProtocol(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr: Address) -> None:
         transaction = parse_binding_request(data)
+        if transaction is None and self.nat is not None:
+            import struct as _s
+            if len(data) >= 20:
+                mt, ml, ck = _s.unpack("!HHI", data[:8])
+                self.nat.record("stun_rejected", msg_type=mt, msg_len=ml, cookie=ck,
+                                actual_len=len(data), has_change=b"\x00\x03" in data)
+            else:
+                self.nat.record("stun_rejected", reason="short", actual_len=len(data))
         if transaction is None or self.transport is None or self.observer_addr is None:
             return
         # === PATCH 2: parse CHANGE-REQUEST so the NAT can answer from an
         # alternate observer socket (RFC 5780). ===
         change_request = parse_change_request(data)
+        self.nat.record("stun_change_flags", change_ip=change_request[0], change_port=change_request[1], client=format_address(addr))
         self.nat.handle_stun_request(
             self.transport, addr, self.observer_addr, transaction, change_request
         )
@@ -233,7 +242,22 @@ class EgressGatewayProtocol(asyncio.DatagramProtocol):
             if destination == observer:
                 transaction = parse_binding_request(data[16:])
                 if transaction is not None:
-                    self.nat.handle_stun_request(transport, client, observer, transaction)
+                    # PATCH 2 also applies on the egress path: EasyTier reaches
+                    # its STUN servers through this gateway, so the
+                    # CHANGE-REQUEST flags must be parsed here too. Dropping
+                    # them made every probe look like (false, false), which
+                    # collapsed the whole RFC 4787 filtering taxonomy to
+                    # "PortRestricted" and hid strict filtering entirely.
+                    change_request = parse_change_request(data[16:])
+                    self.nat.record(
+                        "stun_change_flags",
+                        change_ip=change_request[0],
+                        change_port=change_request[1],
+                        client=format_address(client),
+                    )
+                    self.nat.handle_stun_request(
+                        transport, client, observer, transaction, change_request
+                    )
                 return
         self.nat.translate_outbound(client, destination, data[16:])
 

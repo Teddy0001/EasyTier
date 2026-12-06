@@ -50,3 +50,7 @@ easytier-gui/src-tauri/*.sys
 # contrib
 go.sum
 .test-env/
+
+# Python bytecode from the vendored nat-sim
+__pycache__/
+*.pyc

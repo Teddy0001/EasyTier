@@ -70,7 +70,13 @@ where
             }
 
             let peer_nat_type = candidate.udp_nat_type.into();
-            let peer_caps = candidate.udp_nat_caps.filter(|caps| caps.is_observed());
+            // Keep the peer's view whenever the filtering axis is known, not
+            // only at confidence > 0: `filtering` is observed directly from the
+            // CHANGE-REQUEST probes and is what decides whether the
+            // both-easy-sym exchange can work under strict filtering.
+            let peer_caps = candidate.udp_nat_caps.filter(|caps| {
+                caps.is_observed() || caps.filtering != super::nat_caps::FilteringBehavior::Unknown
+            });
             if !my_nat_type.can_punch_hole_as_client_with_caps(
                 peer_nat_type,
                 peer_caps,

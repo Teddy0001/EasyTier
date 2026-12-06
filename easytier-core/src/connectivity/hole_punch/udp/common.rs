@@ -115,9 +115,21 @@ impl UdpNatType {
     ) -> UdpPunchClientMethod {
         // The three-axis view is used whenever an axis is actually known, not
         // only at confidence > 0: `filtering` is observed directly from the
-        // probe traffic and is the axis that decides whether the both-easy-sym
-        // exchange can work at all. Requiring confidence > 0 discarded exactly
-        // that evidence.
+        // Strict filtering is decided from the CHANGE-REQUEST probes, which are
+        // observed regardless of the combined confidence score. Check it before
+        // the confidence gate so a genuinely strict NAT is not mistaken for
+        // "no information".
+        let strict_filtering = other_caps.is_some_and(|caps| {
+            caps.filtering == super::nat_caps::FilteringBehavior::AddressAndPortDependent
+        });
+        if strict_filtering && self.is_easy_sym() && other.is_easy_sym() {
+            // The both-easy-sym exchange has the peer answer from its listener,
+            // but under address+port-dependent filtering only the mapping our
+            // own packet created is admitted inbound. The birthday sweep opens
+            // the reciprocal mapping from both sides, so promote the pair.
+            return UdpPunchClientMethod::SymToSym;
+        }
+
         if let Some(caps) = other_caps.filter(|caps| caps.is_observed()) {
             use super::nat_caps::{
                 AllocationBehavior as A, FilteringBehavior as F, MappingBehavior as M,
@@ -130,21 +142,6 @@ impl UdpNatType {
             // allocator cannot be hit by a bounded easy window, so widen to the
             // birthday sweep even when the label says easy-sym.
             if caps.allocation == A::Random && other.is_easy_sym() && self.is_sym() {
-                return UdpPunchClientMethod::SymToSym;
-            }
-            // Strict filtering alongside endpoint-dependent mapping rules out
-            // the both-easy-sym exchange: that protocol has the peer answer from
-            // its listener socket, but under address+port-dependent filtering
-            // the reply is only admitted on the mapping our own packet created
-            // toward it. Measured in nat-sim `strict-bilateral`: A expected the
-            // peer's listener port and dropped ~260k replies arriving from the
-            // peer's fresh mapping. The birthday sweep opens the reciprocal
-            // mapping from both sides and does not depend on which socket the
-            // peer answers from, so promote the pair to it.
-            if caps.filtering == F::AddressAndPortDependent
-                && self.is_easy_sym()
-                && other.is_easy_sym()
-            {
                 return UdpPunchClientMethod::SymToSym;
             }
         }

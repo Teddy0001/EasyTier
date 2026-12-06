@@ -418,9 +418,8 @@ where
         stop: Option<super::hard_hard::SweepStopReason>,
     ) -> anyhow::Result<Option<UdpPunchSocket>> {
         use super::hard_hard::{
-            HardHardProbePacer, hard_hard_birthday_candidates, hard_hard_birthday_capacity_plan,
-            hard_hard_birthday_packets_planned, hard_hard_birthday_wave_assignments,
-            hard_hard_birthday_wave_count,
+            HardHardProbePacer, hard_hard_birthday_candidates, hard_hard_birthday_packets_planned,
+            hard_hard_birthday_wave_assignments, hard_hard_birthday_wave_count,
         };
 
         // One array for the whole window: every wave reuses the same sockets so
@@ -441,6 +440,13 @@ where
             .collect();
         let socket_plan =
             super::hard_hard::hard_hard_birthday_socket_plan(requested_level, snapshot);
+        // Use every usable socket, not the level-derived count. Upstream ties
+        // one socket to one target per wave (`L targets -> L unique
+        // socket/target pairs`), which is what makes strict destination-
+        // dependent filtering reachable: a socket that sweeps many
+        // destinations only ever has its *last* mapping admitted inbound.
+        // Collapsing 256 sockets down to 8 would give each socket 32 targets
+        // and leave 31 of them unreachable in strict mode.
         let socket_count = socket_plan.usable_socket_count;
         tracing::debug!(
             dst_peer_id = ?dst_peer_id,
@@ -460,21 +466,9 @@ where
             return Ok(None);
         }
 
-        // Capacity plan: the level a window can actually achieve depends on how
-        // many sockets were bound, not on what was requested.
-        let (level, socket_count) =
-            match hard_hard_birthday_capacity_plan(requested_level, socket_count) {
-                Some(plan) => plan,
-                None => {
-                    tracing::debug!(
-                        dst_peer_id = ?dst_peer_id,
-                        requested_level,
-                        attached,
-                        "hard-hard birthday capacity rejected; skipping window"
-                    );
-                    return Ok(None);
-                }
-            };
+        // The window size still follows the level, but the socket count comes
+        // from what is actually attached (see above).
+        let level = requested_level.min(super::hard_hard::HARD_HARD_BIRTHDAY_MAX_LEVEL);
 
         let mut candidates = hard_hard_birthday_candidates(
             remote_mapped_addr.ip(),
@@ -693,7 +687,31 @@ where
             "hard-hard strategy selection"
         );
 
-        // FixedAnchor: hammer the single agreed endpoint on every socket. This
+        // A predictable (regular step) window only works while the NAT admits
+        // inbound packets from any port the peer's NAT owns. Under strict
+        // address/port-dependent filtering it does not: the peer answers from
+        // the mapping it created toward us, and only a window that scans that
+        // mapping can land. The filtering axis is now observed directly from
+        // the CHANGE-REQUEST probes (see `NatObservations::sent_change_request`),
+        // so this downgrade is safe: non-strict symmetric pairs keep their
+        // 2s predictable path and never enter here.
+        let strict_filtering = {
+            let info = self.stun.get_stun_info();
+            NatCapabilities::from_stun_info(&info).filtering
+                == super::nat_caps::FilteringBehavior::AddressAndPortDependent
+        };
+        let strategy = if strategy == Some(super::hard_hard::HardHardProbeStrategy::Predictable)
+            && strict_filtering
+        {
+            tracing::debug!(
+                dst_peer_id = ?dst_peer_id,
+                strict_filtering,
+                "predictable window is unusable under strict filtering; using birthday"
+            );
+            Some(super::hard_hard::HardHardProbeStrategy::Birthday)
+        } else {
+            strategy
+        };
         // is the cheap case and must not consume the birthday budget.
         if strategy == Some(super::hard_hard::HardHardProbeStrategy::FixedAnchor) {
             return Some(
@@ -724,13 +742,14 @@ where
                 // skip the sweep entirely.
                 None => None,
                 Some(record) => match record.state {
-                    super::hard_hard::HardHardSessionState::Sweeping => {
-                        Some(super::hard_hard::SweepStopReason::WinnerSelected)
-                    }
+                    // `Sweeping` is set by *this* task before the window runs,
+                    // so it is not evidence that another attempt took over.
+                    // Only a retiring session is a real stop.
                     super::hard_hard::HardHardSessionState::Retiring => {
                         Some(super::hard_hard::SweepStopReason::SessionRetired)
                     }
-                    super::hard_hard::HardHardSessionState::AwaitingPeer => None,
+                    super::hard_hard::HardHardSessionState::Sweeping
+                    | super::hard_hard::HardHardSessionState::AwaitingPeer => None,
                 },
             }
         };

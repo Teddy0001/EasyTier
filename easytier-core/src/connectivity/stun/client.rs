@@ -589,6 +589,13 @@ impl StunNatTypeDetectResult {
             is_open_internet: self.is_open_internet(),
             is_no_pat: self.is_no_pat(),
             multi_server: self.stun_server_count() >= 2,
+            // The detector always fires one plain probe plus the two
+            // CHANGE-REQUEST probes per server, so "we asked" is simply "any
+            // response came from a probe that carried the attribute".
+            sent_change_request: self
+                .stun_resps
+                .iter()
+                .any(|response| response.change_ip || response.change_port),
         };
         crate::connectivity::hole_punch::udp::NatCapabilities::from_observations(
             &observations,
