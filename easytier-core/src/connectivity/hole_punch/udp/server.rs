@@ -38,6 +38,16 @@ use super::{
 // selection lifetime so abandoned preparations expire without per-RPC tasks.
 const PREPARED_CONE_PUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+// How long a symmetric punch request waits for the single `sym_punch_lock`
+// before being refused. The lock serialises three different RPC entry points
+// (hard-sym / easy-sym / both-easy-sym) for one endpoint, so a concurrent
+// request previously got an immediate `RemoteRejected("sym punch lock is
+// busy")`. Measured in nat-sim: 2183 refusals on one side in one 70s run.
+// Waiting briefly lets the in-flight punch finish instead of losing the round;
+// the value matches the symmetric RPC timeout budget so we never outlive the
+// caller.
+const SYM_PUNCH_LOCK_WAIT: Duration = Duration::from_millis(200);
+
 pub struct SelectedUdpPunchListener<S> {
     /// Kept for listener-selection side effects and tests; production callers
     /// only consume `mapped_addr`.
@@ -459,8 +469,9 @@ where
         let _admission = self.admit().await?;
         let _locked = self
             .sym_punch_lock
-            .try_lock()
-            .map_err(|_| Self::busy_signal_error())?;
+            .lock_with_timeout(SYM_PUNCH_LOCK_WAIT)
+            .await
+            .ok_or_else(Self::busy_signal_error)?;
         self.send_punch_packet_hard_sym_inner(request)
             .await
             .map_err(Self::anyhow_to_signal_error)
@@ -473,8 +484,9 @@ where
         let _admission = self.admit().await?;
         let _locked = self
             .sym_punch_lock
-            .try_lock()
-            .map_err(|_| Self::busy_signal_error())?;
+            .lock_with_timeout(SYM_PUNCH_LOCK_WAIT)
+            .await
+            .ok_or_else(Self::busy_signal_error)?;
         self.send_punch_packet_easy_sym_inner(request)
             .await
             .map_err(Self::anyhow_to_signal_error)
@@ -487,8 +499,9 @@ where
         let _admission = self.admit().await?;
         let _locked = self
             .sym_punch_lock
-            .try_lock()
-            .map_err(|_| Self::busy_signal_error())?;
+            .lock_with_timeout(SYM_PUNCH_LOCK_WAIT)
+            .await
+            .ok_or_else(Self::busy_signal_error)?;
         self.both_easy_sym_server
             .send_punch_packet_both_easy_sym(request)
             .await

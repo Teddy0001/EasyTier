@@ -14,6 +14,7 @@
 //! It is deliberately free of EasyTier traits so it can be unit-tested in
 //! isolation; the connector supplies the sockets and RPC.
 
+pub mod birthday;
 pub mod candidates;
 pub mod ledger;
 pub mod plan;
@@ -22,6 +23,15 @@ pub mod session;
 pub mod wire;
 pub mod worker;
 
+#[allow(unused_imports)]
+pub use birthday::{
+    BirthdaySocketPlan, HARD_HARD_BIRTHDAY_MAX_LEVEL, HARD_HARD_BIRTHDAY_WAVE_INTERVAL,
+    HARD_HARD_BIRTHDAY_WAVES, HardHardSocketSnapshot, HardHardWindowStrategy,
+    birthday_permutation_stride, hard_hard_birthday_candidates, hard_hard_birthday_capacity_plan,
+    hard_hard_birthday_packets_planned, hard_hard_birthday_socket_count,
+    hard_hard_birthday_socket_plan, hard_hard_birthday_wave_assignments,
+    hard_hard_birthday_wave_count, hard_hard_fixed_anchor_wave_assignments,
+};
 #[allow(unused_imports)]
 pub use candidates::{
     Candidate, CandidateKind, order_and_dedup, pair_priority, targets_from_ports,
