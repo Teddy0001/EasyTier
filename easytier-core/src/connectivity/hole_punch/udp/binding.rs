@@ -31,7 +31,10 @@ use super::{
     ProtocolUdpHolePunchTransportSink, UdpHolePunchConnector, UdpHolePunchPeerSource,
     UdpHolePunchRuntime, UdpPunchAcceptor, UdpPunchListener, UdpPunchSocket, UdpResolvedPublicAddr,
     UdpSymPunchLock,
-    rpc::{PeerRpcUdpHolePunchSignaling, UdpHolePunchRpcEndpoint, UdpHolePunchRpcSource},
+    rpc::{
+        PeerRpcUdpHolePunchSignaling, UdpHolePunchInboundEnsure, UdpHolePunchRpcEndpoint,
+        UdpHolePunchRpcSource,
+    },
 };
 
 async fn resolve_public_addr_with_policy<S>(
@@ -162,23 +165,27 @@ where
             socket_context,
         ));
         let sym_punch_lock = UdpSymPunchLock::default();
+        let server = UdpHolePunchRpcEndpoint::new(
+            stun_info.clone(),
+            transport_sink.clone(),
+            sym_punch_lock.clone(),
+            runtime.clone(),
+        );
         let client = UdpHolePunchConnector::new(
             peer_source.clone(),
-            Arc::new(PeerRpcUdpHolePunchSignaling::new(peer_source.clone())),
-            transport_sink.clone(),
-            runtime.clone(),
-            stun_info.clone(),
-            sym_punch_lock.clone(),
+            Arc::new(PeerRpcUdpHolePunchSignaling::with_local_inbound(
+                peer_source.clone(),
+                server.clone() as Arc<dyn UdpHolePunchInboundEnsure>,
+            )),
+            transport_sink,
+            runtime,
+            stun_info,
+            sym_punch_lock,
             Some(peer_source.p2p_demand_notify()),
         );
 
         Self {
-            server: UdpHolePunchRpcEndpoint::new(
-                stun_info,
-                transport_sink,
-                sym_punch_lock,
-                runtime,
-            ),
+            server,
             client,
             peer_source,
         }

@@ -144,6 +144,11 @@ where
         self.stopping.store(true, Ordering::Release);
     }
 
+    /// Ensure this endpoint has a published punch listener and return its
+    /// advertised endpoint.
+    pub async fn ensure_local_punch_listener(&self) -> Option<SocketAddr> {
+        self.common.ensure_local_punch_listener().await
+    }
     pub async fn stop(&self) {
         self.begin_stop();
         let _admission = self.admission.write().await;
@@ -696,6 +701,16 @@ where
             listener,
             self.transport_sink.clone(),
         )));
+    }
+
+    /// Ensure this common endpoint has a published punch listener and return
+    /// its advertised endpoint.
+    pub async fn ensure_local_punch_listener(&self) -> Option<SocketAddr> {
+        let selected = self.select_listener(false, true).await?;
+        self.runtime
+            .set_primary_punch_listener(selected.mapped_addr, selected.socket)
+            .await;
+        Some(selected.mapped_addr)
     }
 
     async fn track_pending_listener(

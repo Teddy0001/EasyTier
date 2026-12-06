@@ -243,6 +243,16 @@ where
     P: UdpHolePunchRpcSource,
 {
     rpc_source: Arc<P>,
+    /// Optional local inbound server, so the connector can ensure its own
+    /// listener exists before asking a peer where it listens (see
+    /// `UdpHolePunchSignaling::ensure_local_punch_listener`).
+    local_inbound: Option<Arc<dyn UdpHolePunchInboundEnsure>>,
+}
+
+/// A local hook that can create and publish this endpoint's own punch listener.
+#[async_trait]
+pub trait UdpHolePunchInboundEnsure: Send + Sync {
+    async fn ensure_local_punch_listener(&self) -> Option<SocketAddr>;
 }
 
 impl<P> fmt::Debug for PeerRpcUdpHolePunchSignaling<P>
@@ -262,7 +272,20 @@ where
     P: UdpHolePunchRpcSource,
 {
     pub(super) fn new(rpc_source: Arc<P>) -> Self {
-        Self { rpc_source }
+        Self {
+            rpc_source,
+            local_inbound: None,
+        }
+    }
+
+    pub(super) fn with_local_inbound(
+        rpc_source: Arc<P>,
+        local_inbound: Arc<dyn UdpHolePunchInboundEnsure>,
+    ) -> Self {
+        Self {
+            rpc_source,
+            local_inbound: Some(local_inbound),
+        }
     }
 
     fn rpc_stub(
@@ -295,6 +318,11 @@ impl<P> UdpHolePunchSignaling for PeerRpcUdpHolePunchSignaling<P>
 where
     P: UdpHolePunchRpcSource,
 {
+    async fn ensure_local_punch_listener(&self) -> Option<SocketAddr> {
+        let local = self.local_inbound.as_ref()?;
+        local.ensure_local_punch_listener().await
+    }
+
     async fn select_punch_listener(
         &self,
         dst_peer_id: PeerId,
@@ -459,6 +487,20 @@ where
 
     pub(super) async fn stop(&self) {
         self.inner.stop().await;
+    }
+}
+
+#[async_trait]
+impl<R, T> UdpHolePunchInboundEnsure for UdpHolePunchRpcEndpoint<R, T>
+where
+    R: UdpHolePunchRuntime,
+    T: UdpHolePunchTransportSink + 'static,
+{
+    /// Create and publish a listener if the endpoint has none, and return its
+    /// advertised endpoint. Reuses the existing selection so a second call in
+    /// the same round returns the same listener.
+    async fn ensure_local_punch_listener(&self) -> Option<SocketAddr> {
+        self.inner.ensure_local_punch_listener().await
     }
 }
 

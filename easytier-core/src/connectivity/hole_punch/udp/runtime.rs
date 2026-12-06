@@ -209,6 +209,21 @@ pub fn should_blacklist_signal_error(error: &UdpHolePunchSignalError) -> bool {
 
 #[async_trait]
 pub trait UdpHolePunchSignaling: Send + Sync {
+    /// Ensure this endpoint has created and published its own punch listener,
+    /// then return that listener's advertised endpoint.
+    ///
+    /// The hard-hard crossing needs the peer to warm toward *our* listener, so
+    /// it must exist before we ask the peer where it listens. The listener is
+    /// otherwise only created when the peer calls us, so one side could ask
+    /// first and advertise a throwaway STUN port, leaving the peer's warm pinned
+    /// to a mapping we never punch from (intermittent strict timeouts).
+    ///
+    /// Default `None` keeps signaling transports without a local server working
+    /// unchanged.
+    async fn ensure_local_punch_listener(&self) -> Option<SocketAddr> {
+        None
+    }
+
     async fn select_punch_listener(
         &self,
         dst_peer_id: crate::config::PeerId,
