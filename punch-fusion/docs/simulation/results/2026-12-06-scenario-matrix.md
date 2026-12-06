@@ -98,3 +98,65 @@ inbound_filter_drop: 262,956 次
 
 > 唯一失败是 `peer_conn_ping::pong_latency_includes_waiting_for_send_queue_capacity`
 > 的 `Tunnel(Shutdown)`，高并发下的 flaky；单跑 3/3 通过，与本轮改动无关。
+
+---
+
+## 2026-12-06（续）· 又修掉两个 activation bug
+
+### 修复内容
+
+继续攻坚 strict 场景时，发现 hard-hard 会话**从未成功 activation**，
+这遮蔽了真正的失败点。
+
+| # | bug | 影响 |
+|---|---|---|
+| 1 | `admit()` 在 `insert()` **之前**调用 | `admit` 靠 token 查已存的 plan，此时必然查不到 → 永远 `plan_unavailable` → 会话从未进 ledger。调用方只看 `is_ok()` 静默忽略 |
+| 2 | `agreement` digest 用了 `[0;16]` 桩值 | `activate_start` 会重算 `start_agreement(base, start_at_ms)` 并比对，桩值永不匹配 |
+
+第 2 条的修法是让 `HardHardRendezvous::Agreed` 携带握手协商出的**真实**
+`HardHardAgreedPlan`，并在 activate 前派生 `start_agreement(base, start_at_ms)`
+——与上游 `agreement.rs::hard_hard_start_agreement` 一致。
+
+实测：`activated=false` 变为 `activated=true`。
+
+### 核心矩阵（最终）
+
+| 组合 | 结果 |
+|---|---|
+| `eim ↔ eim` | ✅ 2s |
+| `eim ↔ random` | ✅ 2s |
+| `step ↔ step` | ✅ 2s |
+| `step ↔ random` | ✅ 2s |
+| `random ↔ random` | ✅ **2s** |
+
+全部 5/5，均 2 秒（`random↔random` 从最初的 60s 超时 → 16s → 2s）。
+
+### strict 场景：根因已定，但受限于 EasyTier 的探测能力
+
+**关键研究发现**：上游 P2WLAN **没有 `both_easy_sym` 协议**，它的 strict 场景
+全部走 `hard_hard` 的 Predictable 通道（双向建立互指映射）。
+
+而我们的 harness 默认 `step` 被 EasyTier 判型为 `EasySymmetric`，走的是
+EasyTier 独有的 `both_easy_sym`——该协议要求对端从其 listener 端口回包，
+strict 过滤下必然被拒。
+
+**为什么不能简单按判型降级到 birthday**：
+
+实测 `strict` 与非 `strict` 下 STUN 判型**完全相同**：
+
+    nat_type=EasySymmetric
+    filtering=AddressAndPortDependent
+    confidence=0
+
+`NatCapabilities::from_nat_type` 对 `Symmetric` 标签推导出的
+`filtering = AddressAndPortDependent` 与真正的「严格过滤」无法区分。
+据此降级会把**非 strict** 的对称对也打进 birthday，实测导致
+`random↔random` 从 2s 退化到 16s（已回滚该尝试）。
+
+**正确修法**：需要在 STUN 探测中**直接观测** filtering 轴（用不同源端口/地址
+的探测包验证对端是否放行），而不是从 `mapping` 轴推导。这是探测层的改动，
+属于下一轮工作。
+
+### 场景矩阵现状
+
+**10/15 正向通过，5 个 strict 失败，2 个 negative control 符合预期。**
