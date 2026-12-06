@@ -59,6 +59,7 @@ fn select_listener_request_to_rpc(request: SelectPunchListener) -> SelectPunchLi
         force_new: request.force_new,
         prefer_port_mapping: request.prefer_port_mapping,
         transaction_id: request.transaction_id,
+        requester_mapped_addr: request.requester_mapped_addr.map(Into::into),
     }
 }
 
@@ -67,6 +68,8 @@ fn select_listener_request_from_rpc(input: SelectPunchListenerRequest) -> Select
         force_new: input.force_new,
         prefer_port_mapping: input.prefer_port_mapping,
         transaction_id: input.transaction_id,
+        // A legacy peer omits this and the listener is returned unwarmed.
+        requester_mapped_addr: input.requester_mapped_addr.map(Into::into),
     }
 }
 
@@ -723,6 +726,7 @@ mod tests {
             force_new: true,
             prefer_port_mapping: false,
             transaction_id: Some(0),
+            requester_mapped_addr: None,
         });
         assert_eq!(
             SelectPunchListenerRequest::decode(request.encode_to_vec().as_slice())
@@ -769,6 +773,7 @@ mod tests {
             force_new: true,
             prefer_port_mapping: false,
             transaction_id: Some(0),
+            requester_mapped_addr: None,
         };
         let rpc_request = select_listener_request_to_rpc(domain_request.clone());
         assert!(rpc_request.force_new);
@@ -779,6 +784,7 @@ mod tests {
                 force_new: true,
                 prefer_port_mapping: false,
                 transaction_id: Some(0),
+                requester_mapped_addr: None,
             }),
             domain_request
         );

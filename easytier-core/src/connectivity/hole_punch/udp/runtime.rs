@@ -93,6 +93,11 @@ pub struct SelectPunchListener {
     pub force_new: bool,
     pub prefer_port_mapping: bool,
     pub transaction_id: Option<u32>,
+    /// The requester's own observed public endpoint. When set, the responder
+    /// sends one datagram from the selected listener to it before answering,
+    /// which binds the listener's NAT mapping to the requester. Required for
+    /// punch success under strict address+port-dependent filtering.
+    pub requester_mapped_addr: Option<SocketAddr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

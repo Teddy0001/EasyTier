@@ -441,6 +441,18 @@ where
                 .map_err(Self::anyhow_to_signal_error)?;
         }
 
+        // Warm the listener's NAT mapping toward the requester. The listener's
+        // mapping was created by its own STUN probe, so under strict
+        // address+port-dependent filtering it only admits replies from the STUN
+        // server; the requester's punches would all be dropped. One datagram
+        // out to the requester re-points the mapping at it, which is what makes
+        // strict-filtered punches land -- without weakening any filter.
+        if let Some(requester) = request.requester_mapped_addr {
+            self.common
+                .warm_listener_toward(&selected.mapped_addr, requester)
+                .await;
+        }
+
         Ok(SelectPunchListenerResponse {
             listener_mapped_addr: selected.mapped_addr,
             transaction_id: request.transaction_id,
@@ -732,6 +744,38 @@ where
             .hole_punch_observers
             .prepare(transaction_id, PREPARED_CONE_PUNCH_TIMEOUT)?;
         Ok(())
+    }
+
+    /// Send one datagram from the listener to `requester` to bind its mapping.
+    ///
+    /// Best-effort: a failure here only means the mapping stays pointed at the
+    /// STUN server, which is the pre-warm behaviour, so it is logged and
+    /// ignored rather than failing the RPC.
+    async fn warm_listener_toward(&self, addr: &SocketAddr, requester: SocketAddr) {
+        let listeners = self.listeners.lock().await;
+        let Some(listener) = listeners
+            .iter()
+            .find(|listener| listener.mapped_addr == *addr && listener.running.load())
+        else {
+            tracing::debug!(
+                ?addr,
+                "warm_listener_toward: listener vanished before warming"
+            );
+            return;
+        };
+        // Any payload works: the point is the outbound direction, which is what
+        // the NAT records. Use a hole-punch-shaped packet so a peer that is
+        // already listening treats it as a probe rather than junk.
+        let tid: u32 = rand::random();
+        let packet = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
+        match listener.socket.send_to(&packet, requester).await {
+            Ok(_) => tracing::debug!(?requester, "listener warmed toward requester"),
+            Err(err) => tracing::debug!(
+                ?requester,
+                ?err,
+                "warm_listener_toward: send failed; mapping stays on STUN"
+            ),
+        }
     }
 
     async fn observe_hole_punch(
@@ -1589,6 +1633,7 @@ mod tests {
                 force_new: false,
                 prefer_port_mapping: false,
                 transaction_id: Some(0),
+                requester_mapped_addr: None,
             })
             .await
             .unwrap();
@@ -1651,6 +1696,7 @@ mod tests {
                 force_new: false,
                 prefer_port_mapping: false,
                 transaction_id: Some(9),
+                requester_mapped_addr: None,
             })
             .await
             .unwrap();
@@ -1686,6 +1732,7 @@ mod tests {
                 force_new: false,
                 prefer_port_mapping: false,
                 transaction_id: None,
+                requester_mapped_addr: None,
             })
             .await
             .unwrap();

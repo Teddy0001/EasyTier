@@ -206,6 +206,19 @@ message SelectPunchListenerRequest {
   bool prefer_port_mapping = 2;
   // Register source observation before returning the listener address.
   optional uint32 transaction_id = 3;
+  // The requester's own observed public endpoint (server-reflexive). When
+  // present the responder sends one datagram from the selected listener to
+  // this address before returning it, which binds the listener's NAT mapping
+  // to the requester.
+  //
+  // Under strict address+port-dependent filtering a NAT only admits inbound
+  // packets whose source equals the destination the outbound mapping was
+  // created toward. The listener's mapping is created by the STUN probe, so it
+  // is pinned to the STUN server; the peer's punches are then dropped. Warming
+  // it toward the peer fixes that without weakening filtering.
+  //
+  // Optional: an older peer omits it and the listener is returned unwarmed.
+  optional common.SocketAddr requester_mapped_addr = 4;
 }
 
 message SelectPunchListenerResponse {

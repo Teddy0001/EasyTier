@@ -643,6 +643,13 @@ where
         }
         // Ask the peer where it is actually listening. This is the same call
         // the regular sweep makes; it pins the peer's real mapped endpoint.
+        //
+        // We also advertise our own observed endpoint so the peer warms its
+        // listener toward us. Under strict address+port-dependent filtering the
+        // listener's mapping stays pinned to the STUN server otherwise, and
+        // every probe we send is dropped -- measured as `inbound_admit=0` with
+        // ~257 filter drops per run.
+        let requester_mapped_addr = self.stun.get_udp_port_mapping(0).await.ok();
         let listener = self
             .signaling
             .select_punch_listener(
@@ -651,6 +658,7 @@ where
                     force_new: false,
                     prefer_port_mapping: true,
                     transaction_id: None,
+                    requester_mapped_addr,
                 },
             )
             .await

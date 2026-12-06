@@ -81,6 +81,9 @@ where
                 force_new: false,
                 prefer_port_mapping: true,
                 transaction_id: Some(tid),
+                // This helper has no STUN provider, so it cannot advertise its
+                // own mapping; the peer's listener stays unwarmed here.
+                requester_mapped_addr: None,
             },
         )
         .await?;
@@ -587,6 +590,12 @@ where
     ) -> UdpHolePunchClientResult<Option<UdpPunchSocket>> {
         let udp_array = self.prepare_udp_array().await?;
 
+        // Our own observed public endpoint, so the peer can warm its listener
+        // toward us before we start punching. Without it the listener's mapping
+        // stays pinned to the STUN server and strict filtering drops every
+        // probe we send.
+        let requester_mapped_addr = self.stun.get_udp_port_mapping(0).await.ok();
+
         let resp = self
             .signaling
             .select_punch_listener(
@@ -595,6 +604,7 @@ where
                     force_new: false,
                     prefer_port_mapping: true,
                     transaction_id: None,
+                    requester_mapped_addr,
                 },
             )
             .await?;
@@ -1400,7 +1410,9 @@ mod tests {
             .unwrap();
 
         assert!(ret.is_none());
-        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 1);
+        // Two lookups now: one for the punch base port, one to advertise our
+        // observed endpoint so the peer can warm its listener toward us.
+        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 2);
 
         let easy_requests = signaling.easy_requests.lock().await;
         assert_eq!(easy_requests.len(), 1);
@@ -1427,7 +1439,9 @@ mod tests {
             .do_hole_punching(2, 4, &mut last_port_idx, NatType::SymmetricEasyInc.into())
             .await
             .unwrap();
-        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 2);
+        // Two do_hole_punching rounds, two lookups each (base port + the
+        // observed endpoint advertised so the peer can warm its listener).
+        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 4);
         assert_eq!(
             runtime.bind_count.load(Ordering::Relaxed),
             PunchTuning::default().hard_sym_socket_count
@@ -1449,10 +1463,10 @@ mod tests {
             .unwrap();
 
         assert!(ret.is_none());
-        // P6: a hard-symmetric peer now anchors on its STUN-observed mapping,
-        // so the punch asks for it exactly once (previously it never did, which
-        // is why no prediction window could ever be built).
-        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 1);
+        // P6: a hard-symmetric peer now anchors on its STUN-observed mapping.
+        // Two lookups: the punch base port, plus the observed endpoint we
+        // advertise so the peer can warm its listener toward us.
+        assert_eq!(stun.port_mapping_count.load(Ordering::Relaxed), 2);
         // The predictable-framed request goes out because a base port now
         // exists; the random hard-sym request is still issued for the sweep.
         assert_eq!(signaling.easy_requests.lock().await.len(), 1);
