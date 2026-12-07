@@ -54,3 +54,6 @@ go.sum
 # Python bytecode from the vendored nat-sim
 __pycache__/
 *.pyc
+
+# Local agent conventions — not part of the repository
+AGENTS.md
