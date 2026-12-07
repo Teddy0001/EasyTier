@@ -698,10 +698,19 @@ where
         };
         let next = {
             let deltas: Vec<i32> = ports.windows(2).map(|w| delta(w[0], w[1])).collect();
+            // Pick the dominant nonzero stride; on a tie prefer the smaller
+            // magnitude. The NAT allocator is shared per host, so an interleaved
+            // allocation inflates one observed delta (e.g. +2 beside a true +1);
+            // the true stride is the smaller one, and for a random allocator the
+            // magnitude check below still rejects extrapolation.
             let mut best: Option<(i32, usize)> = None;
             for d in deltas.iter().copied().filter(|d| *d != 0) {
                 let count = deltas.iter().filter(|c| **c == d).count();
-                if best.is_none_or(|(_, best_count)| count > best_count) {
+                let better = match best {
+                    None => true,
+                    Some((bd, bc)) => count > bc || (count == bc && d.abs() < bd.abs()),
+                };
+                if better {
                     best = Some((d, count));
                 }
             }
@@ -709,6 +718,14 @@ where
                 // Require a majority of the observed strides to agree, so a
                 // random allocator cannot masquerade as sequential.
                 Some((stride, count)) if count * 2 > deltas.len() => {
+                    (i64::from(last) + i64::from(stride)).rem_euclid(65_536) as u16
+                }
+                // A single interleaved allocation (two samples) still leaves the
+                // smaller delta as the best stride estimate, but only when the
+                // two ports are close together -- a small, plausibly sequential
+                // step. A random allocator jumps far, so those samples stay
+                // unextrapolated and the wide sweep covers them.
+                Some((stride, _)) if deltas.len() <= 2 && stride.abs() <= 4 => {
                     (i64::from(last) + i64::from(stride)).rem_euclid(65_536) as u16
                 }
                 _ => last,
