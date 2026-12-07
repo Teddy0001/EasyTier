@@ -259,6 +259,169 @@ where
         }
     }
 
+    /// Connect one session whose SYN is fanned out to a whole window of the
+    /// peer's ports, returning as soon as any target's SACK arrives.
+    ///
+    /// A serial [`UdpSessionLayer::connect`] spends up to
+    /// [`UDP_SESSION_CONNECT_TIMEOUT`] on one target; issuing many independent
+    /// connects would allocate many source mappings and, under strict
+    /// address+port-dependent filtering, still force the peer to guess which
+    /// one to admit. Upstream instead sends one session's SYN to many targets
+    /// from the *same* socket (`send_probe_from_socket`), and a single pending
+    /// connect accepts the SACK from whichever target answers. This is that
+    /// shape: the ordered send both opens the drifting peer-port mappings and
+    /// carries the handshake.
+    pub async fn connect_window(&self, targets: &[SocketAddr]) -> Option<UdpSession> {
+        self.connect_window_with_timeout(targets, UDP_SESSION_CONNECT_TIMEOUT)
+            .await
+    }
+
+    /// Like [`Self::connect_window`] but bounded by an explicit timeout, so a
+    /// caller that retries across alternating windows can converge quickly
+    /// instead of spending the full session timeout on one shape.
+    pub async fn connect_window_with_timeout(
+        &self,
+        targets: &[SocketAddr],
+        timeout: std::time::Duration,
+    ) -> Option<UdpSession> {
+        if targets.is_empty() {
+            return None;
+        }
+        let local_addr = self.socket.local_addr().ok()?;
+        let magic = rand::random();
+        let (control_tx, mut control_rx) = mpsc::channel(UDP_SESSION_QUEUE_CAPACITY);
+        let (sack_tx, mut sack_rx) = watch::channel(None);
+        let rings = create_udp_session_rings();
+        let session_key = Arc::new(StdMutex::new(None));
+        let conn_id = loop {
+            let conn_id = rand::random();
+            let pending = PendingUdpSessionConnect {
+                expected_addr: targets[0],
+                magic,
+                session_key: session_key.clone(),
+                entry: udp_session_registry_entry(&rings),
+                control: control_tx.clone(),
+                sack: sack_tx.clone(),
+            };
+            if let dashmap::mapref::entry::Entry::Vacant(entry) =
+                self.pending_connects.entry(conn_id)
+            {
+                entry.insert(pending);
+                break conn_id;
+            }
+        };
+        let mut cleanup_guard = PendingUdpSessionGuard::new(
+            self.sessions.clone(),
+            self.pending_connects.clone(),
+            session_key,
+            conn_id,
+        );
+
+        let result = self
+            .connect_window_registered_attempt(
+                targets,
+                conn_id,
+                magic,
+                &mut control_rx,
+                &mut sack_rx,
+                timeout,
+            )
+            .await;
+
+        match result {
+            Ok(recv_addr) => {
+                let key = UdpSessionKey::new(recv_addr, conn_id);
+                if cleanup_guard.session_key() != Some(key) {
+                    return None;
+                }
+                cleanup_guard.set_session_key(key);
+                cleanup_guard.disarm_keep_session();
+                let close =
+                    UdpSessionClose::easy_tier(key, rings.close_tx.clone(), self.sessions.clone());
+                Some(UdpSession::new(
+                    self.socket.clone(),
+                    local_addr,
+                    key.peer_addr,
+                    UdpSessionKind::EasyTierMux,
+                    UdpSessionCodec::EasyTierData { conn_id },
+                    rings,
+                    close,
+                    self.session_shutdown_tx.subscribe(),
+                ))
+            }
+            Err(err) => {
+                tracing::trace!(?err, window = targets.len(), "udp window connect failed");
+                None
+            }
+        }
+    }
+
+    /// Send one session's SYN to every target in `targets`, then wait for the
+    /// first SACK. Retries re-send to the whole ordered window, so a peer that
+    /// reverses its own window crosses ours within a few passes.
+    async fn connect_window_registered_attempt(
+        &self,
+        targets: &[SocketAddr],
+        conn_id: u32,
+        magic: u64,
+        control_rx: &mut mpsc::Receiver<UdpConnectControl>,
+        sack_rx: &mut watch::Receiver<Option<SocketAddr>>,
+        timeout: std::time::Duration,
+    ) -> Result<SocketAddr, UdpSessionConnectError> {
+        let syn_packet = new_syn_packet(conn_id, magic).into_bytes();
+        for target in targets {
+            self.socket.send_to(&syn_packet, *target).await?;
+        }
+
+        let timeout = crate::foundation::time::sleep(timeout);
+        let resend_sleep = crate::foundation::time::sleep(UDP_SESSION_RESEND_INTERVAL);
+        tokio::pin!(timeout);
+        tokio::pin!(resend_sleep);
+
+        loop {
+            if let Some(recv_addr) = *sack_rx.borrow_and_update() {
+                return Ok(recv_addr);
+            }
+            tokio::select! {
+                biased;
+                sack = sack_rx.changed() => {
+                    if sack.is_err() {
+                        return Err(UdpSessionConnectError::InvalidPacket(
+                            "udp sack channel closed".to_owned(),
+                        ));
+                    }
+                    if let Some(recv_addr) = *sack_rx.borrow_and_update() {
+                        return Ok(recv_addr);
+                    }
+                }
+                _ = &mut timeout => return Err(UdpSessionConnectError::Timeout),
+                _ = &mut resend_sleep => {
+                    for target in targets {
+                        self.socket.send_to(&syn_packet, *target).await?;
+                    }
+                    resend_sleep
+                        .as_mut()
+                        .reset(crate::foundation::time::Instant::now() + UDP_SESSION_RESEND_INTERVAL);
+                }
+                control = control_rx.recv() => {
+                    match control {
+                        Some(UdpConnectControl::HolePunch { recv_addr }) => {
+                            self.socket.send_to(&syn_packet, recv_addr).await?;
+                        }
+                        Some(UdpConnectControl::InvalidPacket(reason)) => {
+                            tracing::trace!(?reason, "udp window connect wait sack error");
+                        }
+                        None => {
+                            return Err(UdpSessionConnectError::InvalidPacket(
+                                "udp connect control channel closed".to_owned(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub async fn accept(&self) -> io::Result<UdpSession> {
         let mut mux_accepted_rx = self.mux_accepted_rx.lock().await;
         mux_accepted_rx

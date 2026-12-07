@@ -27,6 +27,20 @@ pub const HARD_HARD_SWEEP_INTERVAL: Duration = Duration::from_millis(20);
 pub const HARD_HARD_MAX_PREDICTION_TARGETS: usize = 32;
 /// Cap on birthday (blind sweep) targets.
 pub const HARD_HARD_MAX_BIRTHDAY_TARGETS: usize = 256;
+/// Width of the centered window a primed listener douses around the peer's
+/// advertised port before its listener-to-listener handshake.
+///
+/// The peer's advertised port is a prediction from its own STUN measurement.
+/// The external-port allocator is shared per host, so concurrent allocations
+/// (the sweep array, the periodic STUN routine, the scenario's
+/// post-measurement `--consume` noise) advance it before the peer's first real
+/// send: the peer's actual listener mapping lands up to a few tens of ports
+/// away from the advertised one, in either direction (measured offsets of +21
+/// and +14). Under strict address+port-dependent filtering the peer only admits
+/// a packet whose source equals the destination its listener mapping was
+/// created toward, so a single target cannot form the reciprocal pair. The
+/// centered half-width must therefore exceed the largest plausible offset.
+pub const HARD_HARD_LISTENER_WINDOW: usize = 33;
 /// Tolerance around the translated server-clock rendezvous deadline.
 pub const HARD_HARD_RESPONSE_DEADLINE_TOLERANCE: Duration = Duration::from_millis(250);
 

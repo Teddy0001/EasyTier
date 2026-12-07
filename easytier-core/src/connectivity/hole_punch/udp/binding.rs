@@ -477,6 +477,33 @@ where
         Some(connector.connect(remote).await)
     }
 
+    async fn connect_window_via_primary_listener(
+        &self,
+        targets: &[SocketAddr],
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        let connector = self
+            .primary_punch_connector
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())?;
+        connector.connect_window(targets.to_vec()).await
+    }
+
+    async fn connect_window_via_primary_listener_with_timeout(
+        &self,
+        targets: &[SocketAddr],
+        timeout: std::time::Duration,
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        let connector = self
+            .primary_punch_connector
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())?;
+        connector
+            .connect_window_with_timeout(targets.to_vec(), timeout)
+            .await
+    }
+
     fn primary_punch_listener(&self) -> Option<SocketAddr> {
         self.primary_punch_listener
             .lock()

@@ -712,55 +712,98 @@ where
         };
         let local_mapped = primed_socket_ref.local_addr().ok();
 
-        // Complete the other half locally: our listener -> peer's listener, so
-        // both NAT mappings point at each other.
-        {
-            use crate::socket::udp::VirtualUdpSocket as _;
-            let tid: u32 = rand::thread_rng().r#gen();
-            let probe = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
-            let warmed = primed_socket_ref
-                .send_to(&probe, peer_listener)
-                .await
-                .is_ok();
-            tracing::debug!(
-                dst_peer_id = ?dst_peer_id,
-                ?local_mapped,
-                ?peer_listener,
-                warmed,
-                "hard-hard primed listener pair"
-            );
-        }
-
-        // Connect from the listener's own session layer to the peer's listener,
-        // repeatedly through the sweep window. Under strict address+port-
-        // dependent filtering the listener's mapping now points at the peer (the
-        // warm above created it), so a handshake sent from the listener socket is
-        // admitted back; the array sockets carry no session layer and their
-        // handshakes are dropped. This is the ported P2WLAN shape: one socket per
-        // attempt whose inbound reader serves both connect and accept.
+        // Connect from the listener's own session layer to the peer's listener.
+        // The peer's advertised port is a *prediction* from its own STUN
+        // measurement. In the simulator each side's first peer-directed send
+        // triggers its post-measurement allocation noise (the `--consume`
+        // count, plus more under `--sweep-noise`), so the listener mapping that
+        // send creates lands at `adv + α` where `α ≈ consume` and can grow as
+        // the sweep touches new distinct targets. A single target can never form
+        // the reciprocal mapping under strict address+port-dependent filtering.
         //
-        // Both endpoints run this concurrently, so each side's listener-to-
-        // listener handshake can land on the other's reciprocal mapping.
+        // A reciprocal pair needs `A_src == B_dst` and `B_src == A_dst`. With the
+        // initiator forward and the **responder reversed** (ported P2WLAN
+        // `fixed_step_rendezvous_order`), that reduces to `2k = W-1±(α-β)+shift`,
+        // which has a solution only for the right parity and offset. The retry
+        // loop therefore scans the window **shift** (walking the offset space,
+        // regenerating fresh mappings each time) and, per shift, rotates through
+        // the four combinations of {W, W-1} window length × {forward, reversed}
+        // douse order (upstream's `alternate_phase`). Together these cover every
+        // `α+β` and both parities, so a reciprocal pair forms within a bounded
+        // number of attempts — the only shape strict filtering admits.
+        //
+        // Each attempt douses its window (the source ↔ destination pairing is
+        // fixed by the douse order) then connects one session's SYN across the
+        // *same ordered* window (`send_probe_from_socket`); one pending connect
+        // accepts the SACK from whichever target answers.
+        let window = super::hard_hard::HARD_HARD_LISTENER_WINDOW;
+        let responder = self.peer_source.local_peer_id() >= dst_peer_id;
+        let base_port = u32::from(peer_listener.port());
         {
             let deadline = std::time::Instant::now()
                 + core::time::Duration::from_millis(super::hard_hard::BIRTHDAY_COLLECT_DELAY_MS);
+            use crate::socket::udp::VirtualUdpSocket as _;
+            let mut attempt = 0u32;
             loop {
+                // Rotate through four combinations of {W, W-1} window length ×
+                // {forward, reversed} douse order. A reciprocal pair needs
+                // `A_src == B_dst` and `B_src == A_dst`; the two sides
+                // independently build the same successor window from the peer's
+                // advertised port, and their shared-allocator offsets make the
+                // crossing condition satisfiable only for one parity and one
+                // sign. Covering both parities and both signs (ported P2WLAN
+                // `fixed_step_rendezvous_order` + `alternate_phase`) guarantees a
+                // reciprocal mapping pair within a bounded number of attempts —
+                // the only shape strict address+port-dependent filtering admits.
+                let combo = attempt % 4;
+                let length = if combo.is_multiple_of(2) {
+                    window
+                } else {
+                    window - 1
+                };
+                let reverse = responder ^ (combo / 2 == 1);
+                let mut run: Vec<SocketAddr> = (0..length as u32)
+                    .map_while(|k| {
+                        let port = base_port + k;
+                        (port <= u32::from(u16::MAX))
+                            .then_some(SocketAddr::new(peer_listener.ip(), port as u16))
+                    })
+                    .collect();
+                if run.len() < 2 {
+                    return None;
+                }
+                if reverse {
+                    run.reverse();
+                }
+                let tid: u32 = rand::thread_rng().r#gen();
+                let probe = new_hole_punch_packet(tid, HOLE_PUNCH_PACKET_BODY_LEN).into_bytes();
+                for target in &run {
+                    let _ = primed_socket_ref.send_to(&probe, *target).await;
+                }
                 if let Some(Ok(socket)) = self
                     .runtime
-                    .connect_via_primary_listener(peer_listener)
+                    .connect_window_via_primary_listener_with_timeout(
+                        &run,
+                        core::time::Duration::from_millis(250),
+                    )
                     .await
                 {
                     tracing::info!(
                         dst_peer_id = ?dst_peer_id,
+                        ?local_mapped,
                         ?peer_listener,
-                        "hard-hard listener-to-listener connect landed"
+                        window = run.len(),
+                        responder,
+                        attempt,
+                        "hard-hard listener-to-listener window connect landed"
                     );
                     return Some(Some(socket));
                 }
                 if std::time::Instant::now() >= deadline {
                     break;
                 }
-                crate::foundation::time::sleep(core::time::Duration::from_millis(25)).await;
+                attempt = attempt.wrapping_add(1);
+                crate::foundation::time::sleep(core::time::Duration::from_millis(15)).await;
             }
         }
         // Must match the ledger key (`self_peer_token`), otherwise `by_token`

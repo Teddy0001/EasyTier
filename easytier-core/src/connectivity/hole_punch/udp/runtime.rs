@@ -44,6 +44,37 @@ pub trait UdpPunchAcceptor: Send {
 #[async_trait]
 pub trait UdpPunchConnectorLayer: Send + Sync {
     async fn connect(&self, remote: SocketAddr) -> anyhow::Result<UdpPunchSocket>;
+
+    /// Fan out concurrent connects over a peer port window on the listener's
+    /// own socket and return the first success.
+    ///
+    /// Under strict address+port-dependent filtering the peer's advertised port
+    /// is a prediction its own measurement may have drifted past, so a single
+    /// target cannot form the reciprocal mapping. A serial sweep is unusable
+    /// (each attempt costs up to the 3s session timeout); this runs them
+    /// concurrently. Default falls back to a serial sweep for connector
+    /// implementations that only support one target.
+    async fn connect_window(
+        &self,
+        targets: Vec<SocketAddr>,
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        for target in targets {
+            if let Ok(socket) = self.connect(target).await {
+                return Some(Ok(socket));
+            }
+        }
+        None
+    }
+
+    /// Like [`Self::connect_window`] with an explicit per-attempt timeout, so a
+    /// caller retrying across window shapes converges quickly.
+    async fn connect_window_with_timeout(
+        &self,
+        targets: Vec<SocketAddr>,
+        _timeout: std::time::Duration,
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        self.connect_window(targets).await
+    }
 }
 pub struct UdpPunchSocket {
     session: UdpSession,
@@ -502,6 +533,38 @@ pub trait UdpHolePunchRuntime: Send + Sync + 'static {
         _remote: SocketAddr,
     ) -> Option<anyhow::Result<UdpPunchSocket>> {
         None
+    }
+
+    /// Fan out connects over a peer port window from the primary punch
+    /// listener's session layer, returning the first success.
+    ///
+    /// The peer's advertised port is a prediction its own measurement may have
+    /// drifted past (shared per-host allocator + post-measurement noise), so a
+    /// single target cannot form the reciprocal mapping strict address+port
+    /// filtering requires; a serial sweep costs the 3s session timeout per
+    /// target. Default falls back to a serial sweep over
+    /// [`Self::connect_via_primary_listener`].
+    async fn connect_window_via_primary_listener(
+        &self,
+        targets: &[SocketAddr],
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        for target in targets {
+            if let Some(Ok(socket)) = self.connect_via_primary_listener(*target).await {
+                return Some(Ok(socket));
+            }
+        }
+        None
+    }
+
+    /// Like [`Self::connect_window_via_primary_listener`] with an explicit
+    /// per-attempt timeout, so a caller retrying across window shapes converges
+    /// quickly.
+    async fn connect_window_via_primary_listener_with_timeout(
+        &self,
+        targets: &[SocketAddr],
+        _timeout: std::time::Duration,
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        self.connect_window_via_primary_listener(targets).await
     }
 
     /// Publish the listener's session layer as a connector, alongside its
