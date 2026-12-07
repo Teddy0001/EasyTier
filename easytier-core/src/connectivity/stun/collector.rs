@@ -654,11 +654,13 @@ where
             }
         }
 
-        // Probe at least two distinct destinations so the allocator advances
-        // and its stride is observable from consecutive mapped ports.
+        // Probe several distinct destinations so the allocator advances and its
+        // stride is observable from consecutive mapped ports. The NAT allocator
+        // is shared per host, so a few samples also let a single interleaved
+        // allocation be out-voted by the dominant stride.
         let mut ports: Vec<u16> = Vec::new();
         let mut public_ip: Option<IpAddr> = None;
-        for server in servers.into_iter().take(3) {
+        for server in servers.into_iter().take(5) {
             match udp_bind_request(socket.clone(), server).await {
                 Ok(response) => {
                     if let Some(mapped_addr) = response.mapped_socket_addr {
@@ -668,7 +670,7 @@ where
                 }
                 Err(error) => tracing::warn!(?server, ?error, "stun bind request failed"),
             }
-            if ports.len() >= 3 {
+            if ports.len() >= 4 {
                 break;
             }
         }
@@ -676,12 +678,14 @@ where
         let last = *ports
             .last()
             .ok_or_else(|| anyhow::anyhow!("no UDP STUN mapping found"))?;
-        // Only extrapolate when the allocator is plausibly sequential: two
-        // consecutive wrap-normalised deltas must agree. A high-entropy
-        // (random) allocator produces unrelated deltas, and predicting
-        // `last + stride` there would advertise a port the peer can never reach
-        // -- which is fine under lax filtering (its own mapped port is admitted)
-        // but breaks the wide sweep. Fall back to the measured port in that case.
+        // Only extrapolate when the allocator is plausibly sequential: the
+        // wrap-normalised deltas must agree on a single dominant stride. A
+        // high-entropy (random) allocator produces unrelated deltas, and
+        // predicting `last + stride` there would advertise a port the peer can
+        // never reach -- fine under lax filtering (its own mapped port is
+        // admitted) but it breaks the wide sweep. Use the mode rather than a
+        // strict all-equal test so a single interleaved allocation (the NAT
+        // allocator is shared per host) does not defeat the prediction.
         let delta = |a: u16, b: u16| -> i32 {
             let raw = i32::from(b) - i32::from(a);
             if raw > 32767 {
@@ -692,23 +696,23 @@ where
                 raw
             }
         };
-        let next = if ports.len() >= 3 {
-            let d0 = delta(ports[ports.len() - 3], ports[ports.len() - 2]);
-            let d1 = delta(ports[ports.len() - 2], last);
-            if d0 != 0 && d0 == d1 {
-                (i64::from(last) + i64::from(d1)).rem_euclid(65_536) as u16
-            } else {
-                last
+        let next = {
+            let deltas: Vec<i32> = ports.windows(2).map(|w| delta(w[0], w[1])).collect();
+            let mut best: Option<(i32, usize)> = None;
+            for d in deltas.iter().copied().filter(|d| *d != 0) {
+                let count = deltas.iter().filter(|c| **c == d).count();
+                if best.is_none_or(|(_, best_count)| count > best_count) {
+                    best = Some((d, count));
+                }
             }
-        } else if ports.len() == 2 {
-            let d = delta(ports[0], last);
-            if d != 0 {
-                (i64::from(last) + i64::from(d)).rem_euclid(65_536) as u16
-            } else {
-                last
+            match best {
+                // Require a majority of the observed strides to agree, so a
+                // random allocator cannot masquerade as sequential.
+                Some((stride, count)) if count * 2 > deltas.len() => {
+                    (i64::from(last) + i64::from(stride)).rem_euclid(65_536) as u16
+                }
+                _ => last,
             }
-        } else {
-            last
         };
         Ok(SocketAddr::new(ip, next))
     }
