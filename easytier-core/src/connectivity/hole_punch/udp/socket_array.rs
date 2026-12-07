@@ -38,6 +38,13 @@ where
     R: VirtualUdpSocketFactory,
 {
     sockets: Arc<DashMap<SocketAddr, Arc<R::Socket>>>,
+    /// Stable index for each socket, so a wave can address a socket by index and
+    /// the same index keeps pointing at the same socket across waves. Upstream
+    /// P2WLAN's `UdpTransport` identifies members by `socket_index`; iterating a
+    /// map instead made `send_from_index` depend on traversal order.
+    by_index: Arc<DashMap<usize, Arc<R::Socket>>>,
+    index_of: Arc<DashMap<SocketAddr, usize>>,
+    next_index: Arc<std::sync::atomic::AtomicUsize>,
     max_socket_count: usize,
     socket_factory: Arc<R>,
     socket_context: SocketContext,
@@ -99,6 +106,9 @@ where
 
         Self {
             sockets: Arc::new(DashMap::new()),
+            by_index: Arc::new(DashMap::new()),
+            index_of: Arc::new(DashMap::new()),
+            next_index: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             max_socket_count,
             socket_factory,
             socket_context,
@@ -132,19 +142,33 @@ where
     /// NAT mapping toward the peer, which is all the strict crossing needs.
     pub async fn add_send_only_socket(&self, socket: Arc<R::Socket>) -> anyhow::Result<()> {
         let local_addr = socket.local_addr()?;
-        self.sockets.insert(local_addr, socket);
+        self.insert_indexed(local_addr, socket);
         Ok(())
+    }
+
+    /// Insert a socket and assign it the next stable index.
+    fn insert_indexed(&self, local_addr: SocketAddr, socket: Arc<R::Socket>) {
+        let index = self
+            .next_index
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.index_of.insert(local_addr, index);
+        self.by_index.insert(index, socket.clone());
+        self.sockets.insert(local_addr, socket);
     }
 
     pub async fn add_new_socket(&self, socket: Arc<R::Socket>) -> anyhow::Result<()> {
         let socket_map = self.sockets.clone();
         let local_addr = socket.local_addr()?;
         let tid_to_socket = self.tid_to_socket.clone();
-        socket_map.insert(local_addr, socket.clone());
+        self.insert_indexed(local_addr, socket.clone());
+        let by_index = self.by_index.clone();
+        let index_of = self.index_of.clone();
         self.tasks.lock().unwrap().spawn(
             async move {
                 let socket_map_guard = RemoveSocketOnDrop {
                     sockets: socket_map,
+                    by_index,
+                    index_of,
                     local_addr,
                 };
                 let mut buf = [0u8; super::udp_packet_len(HOLE_PUNCH_PACKET_BODY_LEN)];
@@ -260,15 +284,13 @@ where
         data: &[u8],
         addr: SocketAddr,
     ) -> anyhow::Result<bool> {
-        let sockets = self
-            .sockets
-            .iter()
-            .map(|s| s.value().clone())
-            .collect::<Vec<_>>();
-        let Some(socket) = sockets.get(index % sockets.len().max(1)).cloned() else {
+        // Address the socket by its stable index, not by map traversal order.
+        // Upstream assigns each candidate to one `socket_index`; iterating the
+        // map made the same index resolve to different sockets across waves.
+        let Some(socket) = self.by_index.get(&index).map(|s| s.value().clone()) else {
             return Ok(false);
         };
-        tracing::debug!(?addr, index, total = sockets.len(), "birthday send");
+        tracing::debug!(?addr, index, "birthday send");
         socket.send_to(data, addr).await?;
         Ok(true)
     }
@@ -312,12 +334,17 @@ where
 
 struct RemoveSocketOnDrop<S> {
     sockets: Arc<DashMap<SocketAddr, Arc<S>>>,
+    by_index: Arc<DashMap<usize, Arc<S>>>,
+    index_of: Arc<DashMap<SocketAddr, usize>>,
     local_addr: SocketAddr,
 }
 
 impl<S> Drop for RemoveSocketOnDrop<S> {
     fn drop(&mut self) {
         self.sockets.remove(&self.local_addr);
+        if let Some((_, index)) = self.index_of.remove(&self.local_addr) {
+            self.by_index.remove(&index);
+        }
     }
 }
 
