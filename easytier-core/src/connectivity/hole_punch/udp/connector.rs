@@ -723,6 +723,39 @@ where
                 "hard-hard primed listener pair"
             );
         }
+
+        // Connect from the listener's own session layer to the peer's listener,
+        // repeatedly through the sweep window. Under strict address+port-
+        // dependent filtering the listener's mapping now points at the peer (the
+        // warm above created it), so a handshake sent from the listener socket is
+        // admitted back; the array sockets carry no session layer and their
+        // handshakes are dropped. This is the ported P2WLAN shape: one socket per
+        // attempt whose inbound reader serves both connect and accept.
+        //
+        // Both endpoints run this concurrently, so each side's listener-to-
+        // listener handshake can land on the other's reciprocal mapping.
+        {
+            let deadline = std::time::Instant::now()
+                + core::time::Duration::from_millis(super::hard_hard::BIRTHDAY_COLLECT_DELAY_MS);
+            loop {
+                if let Some(Ok(socket)) = self
+                    .runtime
+                    .connect_via_primary_listener(peer_listener)
+                    .await
+                {
+                    tracing::info!(
+                        dst_peer_id = ?dst_peer_id,
+                        ?peer_listener,
+                        "hard-hard listener-to-listener connect landed"
+                    );
+                    return Some(Some(socket));
+                }
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                crate::foundation::time::sleep(core::time::Duration::from_millis(25)).await;
+            }
+        }
         // Must match the ledger key (`self_peer_token`), otherwise `by_token`
         // misses and the sweep thinks its own session was retired.
         let token = self_peer_token(dst_peer_id);

@@ -30,7 +30,21 @@ pub trait UdpPunchAcceptor: Send {
     async fn accept(&mut self) -> anyhow::Result<UdpPunchSocket>;
 }
 
-pub struct UdpPunchSocket {
+/// The session layer of a punch listener, exposed so the connector can *connect*
+/// from the same socket a peer punches.
+///
+/// Upstream P2WLAN's `UdpTransport` binds one socket per attempt and runs one
+/// inbound reader on it; that reader serves both `accept()` and the caller's
+/// `connect()` (ported `run_inbound_socket` + `send_probe_...`). Here the
+/// listener's [`UdpSessionLayer`] is that single reader. Connecting *through it*
+/// — instead of a fresh layer on an array socket — is what makes the handshake
+/// land on the mapping a strict-filter NAT actually admits: the listener's
+/// mapping points at the peer (created by the warm), so only a handshake sent
+/// from the listener socket is accepted back.
+#[async_trait]
+pub trait UdpPunchConnectorLayer: Send + Sync {
+    async fn connect(&self, remote: SocketAddr) -> anyhow::Result<UdpPunchSocket>;
+}pub struct UdpPunchSocket {
     session: UdpSession,
     requested_remote_addr: SocketAddr,
     lifetime_guard: Box<dyn Send + Sync>,
@@ -80,6 +94,9 @@ pub struct UdpPunchListener<S> {
     pub mapped_addr: SocketAddr,
     pub conn_counter: Arc<dyn ListenerConnectionCounter>,
     pub acceptor: Box<dyn UdpPunchAcceptor>,
+    /// The listener's session layer as a connector, so the sweep can complete a
+    /// handshake from the same socket a peer punches (strict-filter alignment).
+    pub connector: Arc<dyn UdpPunchConnectorLayer>,
     pub(crate) port_mapping_lease: Option<Box<dyn UdpPortMappingLease>>,
 }
 
@@ -467,6 +484,29 @@ pub trait UdpHolePunchRuntime: Send + Sync + 'static {
         let socket = self.primary_punch_listener_socket().await?;
         Some((addr, socket))
     }
+
+    /// Connect a session from the primary punch listener's own session layer.
+    ///
+    /// Under strict address+port-dependent filtering the listener's mapping
+    /// points at the peer (created by the warm), so only a handshake *sent from
+    /// the listener socket* is admitted back. The array sockets carry no session
+    /// layer and their handshakes are dropped; connecting through the listener's
+    /// layer (which already owns that socket's inbound reader, ported from
+    /// P2WLAN `run_inbound_socket`) is what lets the reciprocal pair complete.
+    ///
+    /// Default `None` keeps runtimes without a published listener working via the
+    /// caller's own socket path.
+    async fn connect_via_primary_listener(
+        &self,
+        _remote: SocketAddr,
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        None
+    }
+
+    /// Publish the listener's session layer as a connector, alongside its
+    /// endpoint and socket, so [`Self::connect_via_primary_listener`] can use it.
+    /// Default no-op keeps runtimes without a published listener unchanged.
+    async fn set_primary_punch_connector(&self, _connector: Arc<dyn UdpPunchConnectorLayer>) {}
 }
 
 #[async_trait]

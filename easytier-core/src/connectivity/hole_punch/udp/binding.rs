@@ -29,8 +29,8 @@ use crate::{
 
 use super::{
     ProtocolUdpHolePunchTransportSink, UdpHolePunchConnector, UdpHolePunchPeerSource,
-    UdpHolePunchRuntime, UdpPunchAcceptor, UdpPunchListener, UdpPunchSocket, UdpResolvedPublicAddr,
-    UdpSymPunchLock,
+    UdpHolePunchRuntime, UdpPunchAcceptor, UdpPunchConnectorLayer, UdpPunchListener,
+    UdpPunchSocket, UdpResolvedPublicAddr, UdpSymPunchLock,
     rpc::{
         PeerRpcUdpHolePunchSignaling, UdpHolePunchInboundEnsure, UdpHolePunchRpcEndpoint,
         UdpHolePunchRpcSource,
@@ -224,6 +224,30 @@ where
     layer: Arc<CoreUdpSessionLayer<H>>,
 }
 
+/// Exposes a listener's session layer as a connector, so the punch connector can
+/// `connect()` from the same socket peers punch (see
+/// [`UdpPunchConnectorLayer`]).
+struct CoreUdpPunchConnectorLayer<H>
+where
+    H: VirtualUdpSocketFactory,
+    HostUdpSocket<H>: VirtualUdpSocket,
+{
+    layer: Arc<CoreUdpSessionLayer<H>>,
+}
+
+#[async_trait]
+impl<H> UdpPunchConnectorLayer for CoreUdpPunchConnectorLayer<H>
+where
+    H: VirtualUdpSocketFactory + UdpSessionStunResponder<HostUdpSocket<H>> + Send + Sync + 'static,
+    HostUdpSocket<H>: VirtualUdpSocket + 'static,
+{
+    async fn connect(&self, remote: SocketAddr) -> anyhow::Result<UdpPunchSocket> {
+        let session = self.layer.connect(remote).await?;
+        let answered = session.peer_addr()?;
+        Ok(UdpPunchSocket::new(session, answered, self.layer.clone()))
+    }
+}
+
 #[async_trait]
 impl<H> UdpPunchAcceptor for CoreUdpPunchAcceptor<H>
 where
@@ -291,6 +315,10 @@ where
     /// published atomically by the RPC server so the connector warms exactly the
     /// mapping a peer can reach. See `set_primary_punch_listener`.
     primary_punch_listener: std::sync::Mutex<Option<(SocketAddr, Arc<HostUdpSocket<H>>)>>,
+    /// The published listener's session layer as a connector, so the sweep can
+    /// complete a handshake from the socket peers punch (strict alignment).
+    primary_punch_connector:
+        std::sync::Mutex<Option<Arc<dyn UdpPunchConnectorLayer>>>,
 }
 
 impl<H, P> CoreUdpHolePunchRuntime<H, P>
@@ -315,6 +343,7 @@ where
             events,
             socket_context,
             primary_punch_listener: std::sync::Mutex::new(None),
+            primary_punch_connector: std::sync::Mutex::new(None),
         }
     }
 
@@ -353,7 +382,8 @@ where
         let conn_counter = Arc::new(CoreUdpPunchConnCounter {
             layer: Arc::downgrade(&layer),
         });
-        let acceptor = Box::new(CoreUdpPunchAcceptor { layer });
+        let acceptor = Box::new(CoreUdpPunchAcceptor { layer: layer.clone() });
+        let connector = Arc::new(CoreUdpPunchConnectorLayer { layer });
 
         Ok(UdpPunchListener {
             socket,
@@ -361,6 +391,7 @@ where
             mapped_addr: resolved.mapped_addr,
             conn_counter,
             acceptor,
+            connector,
             port_mapping_lease: resolved.port_mapping_lease,
         })
     }
@@ -425,6 +456,24 @@ where
         if let Ok(mut slot) = self.primary_punch_listener.lock() {
             slot.replace((addr, socket));
         }
+    }
+
+    async fn set_primary_punch_connector(&self, connector: Arc<dyn UdpPunchConnectorLayer>) {
+        if let Ok(mut slot) = self.primary_punch_connector.lock() {
+            slot.replace(connector);
+        }
+    }
+
+    async fn connect_via_primary_listener(
+        &self,
+        remote: SocketAddr,
+    ) -> Option<anyhow::Result<UdpPunchSocket>> {
+        let connector = self
+            .primary_punch_connector
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())?;
+        Some(connector.connect(remote).await)
     }
 
     fn primary_punch_listener(&self) -> Option<SocketAddr> {

@@ -28,8 +28,9 @@ use super::{
     SelectPunchListener, SelectPunchListenerResponse, SendPunchPacketBothEasySym,
     SendPunchPacketBothEasySymResponse, SendPunchPacketCone, SendPunchPacketEasySym,
     SendPunchPacketHardSym, SendPunchPacketHardSymResponse, UdpHolePunchInbound,
-    UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchTransportSink, UdpPunchListener,
-    UdpSocketArray, UdpSymPunchLock, can_reuse_port_mapping_listener, can_reuse_public_listener,
+    UdpHolePunchRuntime, UdpHolePunchSignalError, UdpHolePunchTransportSink,
+    UdpPunchConnectorLayer, UdpPunchListener, UdpSocketArray, UdpSymPunchLock,
+    can_reuse_port_mapping_listener, can_reuse_public_listener,
     select_reusable_port_mapping_listener_idx, select_reusable_public_listener_idx,
     should_create_public_listener, should_retry_public_listener_selection,
 };
@@ -56,6 +57,9 @@ pub struct SelectedUdpPunchListener<S> {
     #[allow(dead_code)]
     pub socket: Arc<S>,
     pub mapped_addr: SocketAddr,
+    /// The selected listener's session layer as a connector, so the sweep can
+    /// complete a handshake from the socket a peer punches (strict alignment).
+    pub connector: Arc<dyn UdpPunchConnectorLayer>,
 }
 
 pub struct UdpHolePunchServer<R, T>
@@ -447,6 +451,10 @@ where
         self.common
             .runtime
             .set_primary_punch_listener(selected.mapped_addr, selected.socket.clone())
+            .await;
+        self.common
+            .runtime
+            .set_primary_punch_connector(selected.connector.clone())
             .await;
         tracing::debug!(
             primary = ?selected.mapped_addr,
@@ -913,6 +921,7 @@ where
             return Some(SelectedUdpPunchListener {
                 socket: listener.get_socket(),
                 mapped_addr: listener.mapped_addr,
+                connector: listener.connector.clone(),
             });
         }
     }
@@ -928,6 +937,7 @@ struct UdpPunchListenerRecord<S> {
     has_port_mapping_lease: bool,
     _port_mapping_lease: Option<Box<dyn UdpPortMappingLease>>,
     conn_counter: Arc<dyn ListenerConnectionCounter>,
+    connector: Arc<dyn UdpPunchConnectorLayer>,
 
     _listen_time: Instant,
     last_select_time: AtomicCell<Instant>,
@@ -948,6 +958,7 @@ where
             mapped_addr,
             conn_counter,
             mut acceptor,
+            connector,
             port_mapping_lease,
         } = listener;
 
@@ -1004,6 +1015,7 @@ where
             has_port_mapping_lease: port_mapping_lease.is_some(),
             _port_mapping_lease: port_mapping_lease,
             conn_counter,
+            connector,
 
             _listen_time: Instant::now(),
             last_select_time: AtomicCell::new(Instant::now()),
@@ -1555,7 +1567,17 @@ mod tests {
                 sockets: sockets.into(),
                 _layer: layer,
             }),
+            connector: Arc::new(MockConnectorLayer),
             port_mapping_lease: None,
+        }
+    }
+
+    struct MockConnectorLayer;
+
+    #[async_trait]
+    impl UdpPunchConnectorLayer for MockConnectorLayer {
+        async fn connect(&self, _remote: SocketAddr) -> anyhow::Result<UdpPunchSocket> {
+            anyhow::bail!("mock connector layer has no session")
         }
     }
 
