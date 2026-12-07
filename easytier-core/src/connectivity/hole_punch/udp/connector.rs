@@ -654,6 +654,13 @@ where
         if !my_nat.is_sym() {
             return None;
         }
+        // Ensure our own listener exists (and publish its socket + session-layer
+        // connector) *before* asking the peer where it listens. The connector's
+        // listener-to-listener connect below needs the local connector to be
+        // registered; when only the peer's request created it,
+        // `connect_via_primary_listener` returned `None` and the loop never
+        // landed.
+        let _ = self.signaling.ensure_local_punch_listener().await;
         // Ask the peer where it is actually listening. This is the same call
         // the regular sweep makes; it pins the peer's real mapped endpoint.
         //

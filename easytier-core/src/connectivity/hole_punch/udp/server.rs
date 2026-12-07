@@ -718,6 +718,9 @@ where
         self.runtime
             .set_primary_punch_listener(selected.mapped_addr, selected.socket)
             .await;
+        self.runtime
+            .set_primary_punch_connector(selected.connector)
+            .await;
         Some(selected.mapped_addr)
     }
 

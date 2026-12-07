@@ -634,7 +634,11 @@ where
             .clone()
             .map(|result| result.collect_available_stun_server())
             .unwrap_or_default();
-        if servers.is_empty() {
+        // Always top the list up from the configured servers. Under address/
+        // port-dependent mapping, two probes to the *same* destination reuse one
+        // mapping, so a single-entry list yields no observable stride and no
+        // prediction. Distinct destinations are required to walk the allocator.
+        {
             let mut resolver = HostResolverIter::new(
                 self.dns.clone(),
                 self.udp_socket_context
@@ -648,7 +652,7 @@ where
                 if !servers.contains(&addr) {
                     servers.push(addr);
                 }
-                if servers.len() >= 3 {
+                if servers.len() >= 5 {
                     break;
                 }
             }
