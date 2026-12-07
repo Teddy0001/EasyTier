@@ -44,7 +44,8 @@ pub trait UdpPunchAcceptor: Send {
 #[async_trait]
 pub trait UdpPunchConnectorLayer: Send + Sync {
     async fn connect(&self, remote: SocketAddr) -> anyhow::Result<UdpPunchSocket>;
-}pub struct UdpPunchSocket {
+}
+pub struct UdpPunchSocket {
     session: UdpSession,
     requested_remote_addr: SocketAddr,
     lifetime_guard: Box<dyn Send + Sync>,

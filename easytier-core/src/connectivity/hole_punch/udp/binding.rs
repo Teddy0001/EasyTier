@@ -317,8 +317,7 @@ where
     primary_punch_listener: std::sync::Mutex<Option<(SocketAddr, Arc<HostUdpSocket<H>>)>>,
     /// The published listener's session layer as a connector, so the sweep can
     /// complete a handshake from the socket peers punch (strict alignment).
-    primary_punch_connector:
-        std::sync::Mutex<Option<Arc<dyn UdpPunchConnectorLayer>>>,
+    primary_punch_connector: std::sync::Mutex<Option<Arc<dyn UdpPunchConnectorLayer>>>,
 }
 
 impl<H, P> CoreUdpHolePunchRuntime<H, P>
@@ -382,7 +381,9 @@ where
         let conn_counter = Arc::new(CoreUdpPunchConnCounter {
             layer: Arc::downgrade(&layer),
         });
-        let acceptor = Box::new(CoreUdpPunchAcceptor { layer: layer.clone() });
+        let acceptor = Box::new(CoreUdpPunchAcceptor {
+            layer: layer.clone(),
+        });
         let connector = Arc::new(CoreUdpPunchConnectorLayer { layer });
 
         Ok(UdpPunchListener {
