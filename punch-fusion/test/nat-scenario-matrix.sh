@@ -2,8 +2,8 @@
 # ============================================================================
 # Hard↔Hard 场景矩阵 —— 逐条对齐 P2WLAN `scripts/nat-sim/run-hard-hard-matrix.py`
 #
-# 上游 17 个场景，本脚本按同样的 env 参数驱动我们 vendor 的 nat-sim。
-# 15 个是正向门禁（必须打通），2 个是 negative control（允许打不通，但必须
+# 上游 18 个场景，本脚本按同样的 env 参数驱动我们 vendor 的 nat-sim。
+# 16 个是正向门禁（必须打通），2 个是 negative control（允许打不通，但必须
 # 不崩、能回落 relay）。
 #
 # 用法：
@@ -33,8 +33,9 @@ SCENARIOS=(
   "strict-one-sided|step|step|0|--strict-filtering-a"
   "strict-bilateral|step|step|0|--strict-filtering-a --strict-filtering-b"
   "strict-phase-drift|step|step|0|--strict-filtering-a --strict-filtering-b --consume-a 2 --consume-b 3"
-  "strict-sweep-noise|step|step|0|--strict-filtering-a --strict-filtering-b --consume-a 1 --consume-b 1"
-  "strict-unequal-drift-delay|step|step|0|--strict-filtering-a --strict-filtering-b --step-a 1 --step-b 7 --consume-a 2 --consume-b 3 --delay-a-ms 80 --delay-b-ms 10 --stun-delay-a-ms 100 --stun-delay-b-ms 20"
+  "strict-sweep-noise|step|step|0|--strict-filtering-a --strict-filtering-b --consume-a 1 --consume-b 1 --sweep-noise-every 1 --sweep-noise-count 1 --sweep-noise-limit 16"
+  "strict-unequal-drift-delay|step|step|0|--strict-filtering-a --strict-filtering-b --step-a 1 --step-b 7 --consume-a 2 --consume-b 3 --sweep-noise-every 1 --sweep-noise-count 1 --sweep-noise-limit 8 --delay-a-ms 80 --delay-b-ms 10 --stun-delay-a-ms 100 --stun-delay-b-ms 20"
+  "strict-negative-drift-delay|step|step|0|--strict-filtering-a --strict-filtering-b --step-a -3 --step-b -5 --base-a 1024 --base-b 65535 --consume-a 2 --consume-b 3 --delay-a-ms 10 --delay-b-ms 80"
   # --- timing（1）---
   "asymmetric-delay-preparation|step|step|0|--delay-a-ms 80 --delay-b-ms 10 --stun-delay-a-ms 180 --stun-delay-b-ms 20"
   # --- delivery（4）---
