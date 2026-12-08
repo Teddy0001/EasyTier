@@ -63,19 +63,21 @@ easytier-web-lite --bind 127.0.0.1 --port 8919 \
 | 项 | 值 |
 |---|---|
 | 初始节点 `peer_urls` | `tcp://183.230.36.171:11010`（社区会合节点） |
+| `listener_urls` | `tcp://0.0.0.0:11010` + `udp://0.0.0.0:11010` + `wg://0.0.0.0:11011`（**必须**，否则实例 `listeners=[]`，对端"no valid listener"） |
 | `enable_quic_proxy` | **开**（主通道） |
 | `enable_kcp_proxy` | **开**（兜底） |
 | `latency_first` | **开** |
 | `enable_udp_fec` | 关 |
-| `disable_tcp_hole_punching` | **开**（禁用 TCP 直连/打洞，实测太慢；只留 UDP 打洞） |
+| `disable_tcp_hole_punching` | **关**（不要开！见下） |
 | `no_tun` | true |
 | 虚拟 IP | PC `10.99.5.2` / 手机 `10.99.5.1`（同网 `webcreated`/`web-7788`） |
 
 > 在网页"高级设置"里这些开关会**默认勾选**（取自 state 文件），可在 UI 里改并保存。
 > 类似"低延迟+高带宽"依据见 `docs/web-console-guide.md` §4.1、`test/results.md`。
 
-> **为何禁用 TCP 直连**：TCP 打洞路径实测比 UDP 慢（`disable_tcp_hole_punching=true`
-> 关闭 `connectivity/hole_punch/tcp.rs` 模块，`tcp.rs:891`）。默认只用 UDP 打洞 + 中继回落。
+> **不要开 `disable_tcp_hole_punching`**：真机 A/B 实测（PC↔手机，锥↔锥）里，
+> TCP 打洞**正是建立 p2p 的那条路径**——开=2/2 p2p，关=0/2 全卡 relay。
+> 想"避免慢的 TCP 直连"不能靠这个开关（它会连带让 UDP 打洞也打不通）。
 
 ## 实测（已验收）
 
