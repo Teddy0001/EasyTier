@@ -40,7 +40,7 @@
 ## T7：本机 Web 控制面板（替代 App）
 
 - **core**：新增 `--punch-intensity {conservative|balanced|aggressive}`（env `ET_PUNCH_INTENSITY`），启动时经 `set_global_intensity` 生效。
-- **面板**（`punch-fusion/web/`，零第三方依赖）：
+- **面板**（`punch-fusion/web/`，零第三方依赖）——**已删除**，被官方 UI 桥取代（见 T8）：
   - `panel.py`：托管一个 `easytier-core` 进程 + 用 `easytier-cli -o json` 读所有状态 + REST API。
   - `index.html`：单文件、暗色、手机友好，6 Tab（状态/路由/转发/安全/日志/设置）。
   - `deploy.sh`：双端（PC / 手机 PRoot）一键部署。

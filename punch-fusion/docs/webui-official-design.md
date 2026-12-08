@@ -45,7 +45,7 @@
    body/返回用 JSON（serde）。
 5. **静态托管**：`rust-embed` 打进 `frontend dist` 的"单机版"页面
    （新建 `web-lite/` 前端：只挂 `RemoteManagement`，vite 构建）。
-6. **部署**：`panel.py` 改为反向代理到桥，或桥自带静态托管，直接浏览器打开。
+6. **部署**：桥自带静态托管，直接浏览器打开（早期设想的 `panel.py` 反代已作废）。
 
 ## 前端（单机版页面）
 
@@ -59,5 +59,6 @@
 
 ## 兼容与回退
 
-- 现手写面板（`punch-fusion/web/panel.py` + `index.html`）**保留**，作为轻量/备用。
+- ~~现手写面板（`punch-fusion/web/panel.py` + `index.html`）保留，作为轻量/备用。~~
+  **已删除**：现只保留官方 UI 桥（`easytier-web-lite`）一套。
 - 新桥失败不影响 core 本身。

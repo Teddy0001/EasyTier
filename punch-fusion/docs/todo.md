@@ -9,9 +9,9 @@
 - [x] **T3** rendezvous 同步开火：`SendPunchPacketHardSym` 加 `start_delay_ms`（两端共享 lead）—— `f163c723`
 - [x] **T4** 判型三维：`NatCapabilities`（mapping/filtering/allocation），从现有 `NatType` 推导，不动 proto —— `f163c723`
 - [x] **T6** 收尾：`docs/progress.md` + CHANGELOG 汇总 —— `e42c77c3`
-- [x] **T7** 本机 Web 控制面板（手写简化版，备用）
+- [x] **T7** 本机 Web 控制面板（手写简化版）—— 后被官方 UI 取代，文件已删除（见 T8）
       - [x] `easytier-core --punch-intensity`（+ `ET_PUNCH_INTENSITY`）
-      - [x] `punch-fusion/web/{panel.py,index.html,README.md,deploy.sh}`
+      - [x] ~~`punch-fusion/web/{panel.py,index.html,README.md,deploy.sh}`~~（已删除）
       - [x] 双端部署 + 全功能实测
 - [x] **T8** 官方 UI 网页版（复用 `easytier-frontend-lib`）—— `b009b66c`
       - [x] Rust 桥 `easytier-web-lite`（HTTP → core rpc-portal）

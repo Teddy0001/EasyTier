@@ -93,6 +93,7 @@ core 空白启动时网络为空。桥在**启动**与 **reconnect** 时按状�
 各面板配置项（基础/高级开关注解、KCP vs QUIC、ACL、三种入口对比）见
 `docs/web-console-guide.md`。
 
-## 与手写面板的关系
+## 与旧手写面板的关系
 
-`punch-fusion/web/panel.py`（手写简化面板）**保留作备用**；主推本官方 UI 版。
+~~`punch-fusion/web/panel.py`（手写简化面板）保留作备用~~ —— **已删除**（`a2c17dd4` 之后），
+现只保留本官方 UI 版一套。
