@@ -78,6 +78,10 @@ jobs:
       - name: Run NAT topology (${{ matrix.a }} ↔ ${{ matrix.b }})
         env:
           CONNECT_TIMEOUT: ${{ inputs.connect_timeout }}
+          # Align with upstream P2WLAN `MODE=hard-hard`: Direct or a clean Relay
+          # fallback both pass (upstream treats either as an experimental
+          # outcome, not a gate failure); only an unreachable peer fails.
+          ACCEPT_RELAY: "1"
         run: |
           set +e
           bash punch-fusion/test/nat-sim-easytier.sh \

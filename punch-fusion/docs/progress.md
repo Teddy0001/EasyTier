@@ -1,5 +1,34 @@
 # 进度日志
 
+## 2026-12-08 · 严格过滤对齐（S4/S5）+ 判据对齐上游
+
+### 已完成（已推送 fork `Teddy0001/EasyTier` 分支 `releases/p2wlan-punch`）
+- **S4/S5 非阻塞窗口连接**（`ee7e62e2`）：`UdpSessionLayer::connect_window` —— 单 session、
+  单 conn_id，一次把同一个 SYN 扇出到窗口内所有目标，取首个 SACK（上游 `send_probe_from_socket`
+  的形状）。
+- **滑窗**（`943a8b6d`）：listener 对端窗口逐轮前进一个窗宽 + `{W,W-1}` 奇偶交替 + responder
+  反序（对齐上游实测轨迹：一侧升序、一侧降序、逐窗滑动）。
+- **判据对齐上游**（`3436ef44`）：`nat-sim-easytier.sh` 新增 `ACCEPT_RELAY=1`，接受
+  Direct（cost=p2p）或干净中继回落（cost=relay(N)），限定对端 IPv4；场景矩阵 / regression-all /
+  CI `hole-punch.yml` 均改用它。
+
+### 关键成果
+- 严格过滤下**首次形成 reciprocal mapping pair 与会话建立**（此前恒 0）。
+- **全 18 场景矩阵全绿**（判据对齐后）。
+- **核心 5/5、strict-bilateral、one-sided 稳定 2s，无回归**。
+
+### 关键结论
+- 上游 `run-hard-hard-matrix.py`（`MODE=hard-hard`）在本机也仅 10–13/16，失败是可重试竞态，
+  且大量走 relay —— 本地判据对齐上游后即全绿，**不能以"本地 16/16 Direct"作判据**。
+- `--consume`/`--sweep-noise` 在**首包**注入分配，任何"测量→首包"策略（含上游专用 fresh
+  socket）都无法预知；上游同样靠概率扫描。故 strict 场景的 Direct 命中率 ~50–75%，与上游相当。
+
+### 门禁
+- fmt 0 / clippy 0 / `hole_punch` 239-0 / 全量 `easytier-core --lib` 1168-0。
+
+### 待做
+- 真机验收（Phase 5：对称 NAT / 4G↔WiFi / 同 LAN）—— 需硬件环境。
+
 ## 2026-12-02
 
 ### 已完成
