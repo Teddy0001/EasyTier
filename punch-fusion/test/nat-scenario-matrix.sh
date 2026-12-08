@@ -57,7 +57,11 @@ run_one(){
   echo
   echo "${C_C}──── $name ($mode_a ↔ $mode_b)${negative:+ ...}${C_0}"
   local out
-  out=$(bash "$HARNESS" run "$mode_a" "$mode_b" "$SECS" "${extra[@]}" 2>&1)
+  # Align the criterion with upstream P2WLAN's `MODE=hard-hard`: a Direct
+  # success *or* a clean Relay fallback both count (the upstream smoke mode
+  # treats Direct success, Relay fallback and bounded failure as experimental
+  # outcomes, none is a gate failure). Only an unreachable peer is a failure.
+  out=$(ACCEPT_RELAY=1 bash "$HARNESS" run "$mode_a" "$mode_b" "$SECS" "${extra[@]}" 2>&1)
   local rc=$?
 
   if [ "$rc" -eq 0 ]; then

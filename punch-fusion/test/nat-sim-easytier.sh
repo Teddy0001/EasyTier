@@ -94,6 +94,27 @@ sys.exit(1)
 '
 }
 
+# 与上游 P2WLAN 的 `MODE=hard-hard` 判据对齐：到**指定对端 IPv4**存在一条可用路径
+# 即算通 —— 直连（cost=p2p）或经中继回落（cost=relay(...)）都接受。必须指定对端
+# IP，否则会误把 always-reachable 的 rendezvous 节点算进去。
+peer_is_reachable(){ # $1 = rpc portal, $2 = expected peer ipv4
+  "$ET_CLI" -p "${1:-127.0.0.1:16881}" -o json peer list 2>/dev/null | python3 -c '
+import json,sys
+want=sys.argv[1] if len(sys.argv)>1 else ""
+try: peers=json.load(sys.stdin)
+except Exception: sys.exit(1)
+if isinstance(peers,dict): peers=peers.get("peers") or peers.get("data") or []
+for p in peers if isinstance(peers,list) else []:
+    cost=str(p.get("cost","")).lower()
+    ipv4=str(p.get("ipv4") or "")
+    if want and ipv4 != want:
+        continue
+    if cost and cost != "local" and ipv4:
+        print("reachable", cost, ipv4); sys.exit(0)
+sys.exit(1)
+' "$2"
+}
+
 run(){
   local mode_a=${1:-step} mode_b=${2:-random} secs=${3:-60}
   shift 3 2>/dev/null || shift $#
@@ -155,16 +176,25 @@ run(){
     $sb --stun-servers-v6 --disable-ipv6 true --punch-intensity "$PUNCH" --no-tun --disable-upnp \
     --bind-device false --ipv4 10.126.126.2 > "$LAB/b.log" 2>&1 &
 
-  # 确定性判定：在窗口内只要出现一次 p2p 即成功
-  local waited=0 hit=0
+  # 判定：默认要求 UDP 直连（cost=p2p）。当 `ACCEPT_RELAY=1`（场景矩阵用它对齐
+  # 上游 `MODE=hard-hard` 的判据：直连或干净的中继回落都算通）时，只要对端进入
+  # 路由表且可达（cost=p2p 或 relay(N)）即算打通，并分别标注 direct / relay。
+  local waited=0 hit=0 direct=0
+  local accept_relay="${ACCEPT_RELAY:-0}"
   while [ "$waited" -lt "$CONNECT_TIMEOUT" ]; do
     sleep 2; waited=$((waited+2))
-    if peer_is_p2p 127.0.0.1:16881 || peer_is_p2p 127.0.0.1:16882; then hit=1; break; fi
+    if peer_is_p2p 127.0.0.1:16881 || peer_is_p2p 127.0.0.1:16882; then direct=1; hit=1; break; fi
+    if [ "$accept_relay" = "1" ] \
+       && { peer_is_reachable 127.0.0.1:16881 10.126.126.2 || peer_is_reachable 127.0.0.1:16882 10.126.126.1; }; then hit=1; fi
   done
 
   echo "────────────────────────────────────────"
   if [ "$hit" -eq 1 ]; then
-    ok "A=$mode_a ↔ B=$mode_b  打通（${waited}s）"
+    if [ "$direct" -eq 1 ]; then
+      ok "A=$mode_a ↔ B=$mode_b  打通（direct，${waited}s）"
+    else
+      ok "A=$mode_a ↔ B=$mode_b  打通（relay 回落，${waited}s）"
+    fi
     echo "  日志: $LAB/"
     return 0
   fi

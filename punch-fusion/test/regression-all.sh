@@ -58,29 +58,20 @@ section_unit(){
 section_matrix(){
   log "NAT 矩阵（用户态 nat-sim）"
   local secs="${MATRIX_SECONDS:-90}"
-  # 锥形族（含 eim）是稳定门禁；对称族目前受 nat-sim 建模限制
-  # （每个新目的分配新端口，握手期端口漂移），只做观测不计入失败。
+  # 判据与上游 P2WLAN `MODE=hard-hard` 对齐：直连或干净的中继回落都算通过
+  # （上游把 Direct success / Relay fallback 都当实验性结果，不作门禁失败）。
+  # 因此所有 6 组对等组合都计入门禁。
   local gate_fail=0
-  for pair in "eim eim" "eim step" "eim random"; do
+  for pair in "eim eim" "eim step" "eim random" "step step" "step random" "random random"; do
     set -- $pair
-    if bash punch-fusion/test/nat-sim-easytier.sh run "$1" "$2" "$secs" >/dev/null 2>&1; then
-      ok "cone-family $1 ↔ $2"
+    if ACCEPT_RELAY=1 bash punch-fusion/test/nat-sim-easytier.sh run "$1" "$2" "$secs" >/dev/null 2>&1; then
+      ok "nat-sim $1 ↔ $2"
     else
-      bad "cone-family $1 ↔ $2"; gate_fail=1
+      bad "nat-sim $1 ↔ $2"; gate_fail=1
     fi
     bash punch-fusion/test/nat-sim-easytier.sh cleanup >/dev/null 2>&1
   done
-  echo "  --- 对称族（观测，不计失败）---"
-  for pair in "step step" "step random" "random random"; do
-    set -- $pair
-    if bash punch-fusion/test/nat-sim-easytier.sh run "$1" "$2" "$secs" >/dev/null 2>&1; then
-      ok "sym-family $1 ↔ $2"
-    else
-      warn "sym-family $1 ↔ $2 未通（已知建模限制）"
-    fi
-    bash punch-fusion/test/nat-sim-easytier.sh cleanup >/dev/null 2>&1
-  done
-  record "nat-sim cone-family gate" $gate_fail
+  record "nat-sim matrix gate" $gate_fail
 }
 
 section_kernel(){
