@@ -745,16 +745,19 @@ where
             use crate::socket::udp::VirtualUdpSocket as _;
             let mut attempt = 0u32;
             loop {
-                // Rotate through four combinations of {W, W-1} window length ×
-                // {forward, reversed} douse order. A reciprocal pair needs
-                // `A_src == B_dst` and `B_src == A_dst`; the two sides
-                // independently build the same successor window from the peer's
-                // advertised port, and their shared-allocator offsets make the
-                // crossing condition satisfiable only for one parity and one
-                // sign. Covering both parities and both signs (ported P2WLAN
-                // `fixed_step_rendezvous_order` + `alternate_phase`) guarantees a
-                // reciprocal mapping pair within a bounded number of attempts —
-                // the only shape strict address+port-dependent filtering admits.
+                // Slide the target window forward by one window-width **every
+                // attempt**, alternating the width parity and (for the
+                // responder) the scan direction. Captured P2WLAN traces show
+                // exactly this shape: one side scans ascending
+                // `adv+3, adv+4, ...`, the other descending `adv+14, adv+13,
+                // ...`, and both advance their start by ~a window each pass
+                // (`26010..26033` then `26040..`). A reciprocal pair needs
+                // `A_src == B_dst` and `B_src == A_dst`; each side's real source
+                // port advances by one per new destination, so only a *sliding*
+                // scan eventually makes the two sides land on each other's live
+                // mapping. A fixed window can never do it (every fixed-window
+                // variant stalled at the same ~50% ceiling).
+                let shift = attempt.wrapping_mul(window as u32);
                 let combo = attempt % 4;
                 let length = if combo.is_multiple_of(2) {
                     window
@@ -764,7 +767,7 @@ where
                 let reverse = responder ^ (combo / 2 == 1);
                 let mut run: Vec<SocketAddr> = (0..length as u32)
                     .map_while(|k| {
-                        let port = base_port + k;
+                        let port = base_port.wrapping_add(k).wrapping_add(shift);
                         (port <= u32::from(u16::MAX))
                             .then_some(SocketAddr::new(peer_listener.ip(), port as u16))
                     })
