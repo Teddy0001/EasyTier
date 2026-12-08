@@ -34,6 +34,20 @@ DEFAULTS = {
     "ipv4": "10.99.0.10",
     "no_tun": True,
     "punch_intensity": "balanced",
+    # 方案 B（低延迟 + 高带宽）预设：主通道 QUIC、KCP 兜底、多跳选最低延迟。
+    "enable_quic_proxy": True,
+    "enable_kcp_proxy": True,
+    "latency_first": True,
+    "enable_udp_fec": False,
+}
+
+# 布尔型开关 -> core 的 CLI 长参，值以 "true"/"false" 显式传递。
+BOOL_FLAGS = {
+    "no_tun": "--no-tun",
+    "enable_quic_proxy": "--enable-quic-proxy",
+    "enable_kcp_proxy": "--enable-kcp-proxy",
+    "latency_first": "--latency-first",
+    "enable_udp_fec": "--enable-udp-fec",
 }
 
 
@@ -63,8 +77,9 @@ class CoreManager:
             args += ["--ipv4", str(c["ipv4"])]
         if c.get("peer"):
             args += ["--peers", str(c["peer"])]
-        if c.get("no_tun", True):
-            args += ["--no-tun", "true"]
+        for key, flag in BOOL_FLAGS.items():
+            val = c.get(key, DEFAULTS.get(key))
+            args += [flag, "true" if val else "false"]
         return args
 
     def status(self):

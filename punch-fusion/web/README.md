@@ -49,7 +49,22 @@ ET_CORE=/path/to/easytier-core ET_CLI=/path/to/easytier-cli \
 | 转发 | 端口转发、映射监听、VPN Portal(WireGuard) |
 | 安全 | ACL、白名单、统计 |
 | 日志 | 实时日志 |
-| 设置 | 网络名/密钥/初始节点/虚拟 IPv4/no-tun/**打洞强度**；保存或保存并重启 |
+| 设置 | 网络名/密钥/初始节点/虚拟 IPv4/no-tun/**打洞强度**/**高级设置（方案 B 预设）**；保存或保存并重启 |
+
+## 高级设置（方案 B 预设，默认勾选）
+
+设置页新增四个高级开关，**默认按"方案 B（低延迟+高带宽）"预置**（依据 `docs/web-console-guide.md` §4.1、
+`test/results.md` 真机实测）：
+
+| 开关 | 默认 | 说明 |
+|---|---|---|
+| `enable_quic_proxy` | **开** | 主通道，跨隧道 TCP 转 QUIC（实测 ~20× 基线、延迟最低） |
+| `enable_kcp_proxy` | **开** | 兜底（QUIC 不可用时退 KCP） |
+| `latency_first` | **开** | 多跳时选总延迟最低路径（不会变慢） |
+| `enable_udp_fec` | 关 | 实测低丢包线降速；仅高丢包网络考虑开 |
+
+> 发起访问的一端必须开 `enable_*_proxy`，仅对端开无效（见 `docs/web-console-guide.md` §4.1）。
+> 初始服务器节点默认 `tcp://183.230.36.171:11010`（社区会合节点）。
 
 ## 打洞强度（punch-intensity）
 
@@ -67,7 +82,8 @@ ET_CORE=/path/to/easytier-core ET_CLI=/path/to/easytier-cli \
 GET  /api/status            运行状态 + 当前配置 + 将执行的 argv
 GET  /api/logs?n=300        日志尾部
 GET  /api/cli?cmd=peer     透传 `easytier-cli -o json peer`（node/route/port-forward/… 同）
-POST /api/config            {network_name,network_secret,peer,ipv4,no_tun,punch_intensity}
+POST /api/config            {network_name,network_secret,peer,ipv4,no_tun,punch_intensity,
+                             enable_quic_proxy,enable_kcp_proxy,latency_first,enable_udp_fec}
 POST /api/control           {"action":"start"|"stop"|"restart"}
 ```
 
