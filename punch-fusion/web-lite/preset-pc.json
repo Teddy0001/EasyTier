@@ -1,0 +1,33 @@
+{
+  "configs": [
+    {
+      "config": {
+        "instance_id": "bbbbbbbb-1111-2222-3333-444444444444",
+        "dhcp": false,
+        "virtual_ipv4": "10.99.5.2",
+        "network_length": 24,
+        "hostname": "pc-webcreated",
+        "network_name": "webcreated",
+        "network_secret": "web-7788",
+        "networking_method": "Manual",
+        "peer_urls": [
+          "tcp://183.230.36.171:11010"
+        ],
+        "latency_first": true,
+        "enable_kcp_proxy": true,
+        "enable_quic_proxy": true,
+        "no_tun": true,
+        "peers": [
+          {
+            "uri": "tcp://183.230.36.171:11010"
+          }
+        ],
+        "dhcpv6": false
+      },
+      "source": "user"
+    }
+  ],
+  "enabled": [
+    "bbbbbbbb-1111-2222-3333-444444444444"
+  ]
+}

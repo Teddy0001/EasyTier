@@ -94,23 +94,6 @@ th{color:#9aa4b2;font-weight:normal;font-size:11px}
       <option value="balanced">balanced 默认</option>
       <option value="aggressive">aggressive 激进</option>
     </select>
-    <h2 style="margin-top:16px">高级设置（方案 B 预设，默认勾选）</h2>
-    <label style="display:flex;align-items:center;gap:8px">
-      <input type="checkbox" id="c-enable_quic_proxy" style="width:auto">
-      启用 QUIC 代理 enable_quic_proxy（主通道，最快、最低延迟）
-    </label>
-    <label style="display:flex;align-items:center;gap:8px">
-      <input type="checkbox" id="c-enable_kcp_proxy" style="width:auto">
-      启用 KCP 代理 enable_kcp_proxy（兜底；QUIC 不可用时退 KCP）
-    </label>
-    <label style="display:flex;align-items:center;gap:8px">
-      <input type="checkbox" id="c-latency_first" style="width:auto">
-      延迟优先模式 latency_first（多跳时选总延迟最低路径）
-    </label>
-    <label style="display:flex;align-items:center;gap:8px">
-      <input type="checkbox" id="c-enable_udp_fec" style="width:auto">
-      启用 UDP FEC enable_udp_fec（实测低丢包线降速，默认关）
-    </label>
     <div style="margin-top:12px">
       <button class="btn" onclick="saveConfig()">保存</button>
       <button class="btn ok" onclick="saveConfig(true)">保存并重启</button>
@@ -200,18 +183,12 @@ async function loadConfig(){
   for(const k of ['network_name','network_secret','peer','ipv4']){ const el=document.getElementById('c-'+k); if(el) el.value = c[k]||''; }
   document.getElementById('c-no_tun').value = (c.no_tun===false?'false':'true');
   document.getElementById('c-punch_intensity').value = c.punch_intensity||'balanced';
-  for(const k of ['enable_quic_proxy','enable_kcp_proxy','latency_first','enable_udp_fec']){
-    const el=document.getElementById('c-'+k); if(el) el.checked = c[k]!==false;
-  }
 }
 async function saveConfig(restart){
   const body = {};
   for(const k of ['network_name','network_secret','peer','ipv4']){ body[k] = document.getElementById('c-'+k).value; }
   body.no_tun = document.getElementById('c-no_tun').value === 'true';
   body.punch_intensity = document.getElementById('c-punch_intensity').value;
-  for(const k of ['enable_quic_proxy','enable_kcp_proxy','latency_first','enable_udp_fec']){
-    const el=document.getElementById('c-'+k); if(el) body[k] = el.checked;
-  }
   await api('config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
   if(restart) await ctl('restart');
 }

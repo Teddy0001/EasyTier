@@ -45,14 +45,33 @@ cargo build --release -p easytier --features web-lite --bin easytier-web-lite
 ## 运行
 
 ```bash
-easytier-core --no-tun true --rpc-portal 127.0.0.1:15888 ... &   # 先起 core
+easytier-core --no-listener --no-tun true --rpc-portal 127.0.0.1:15888 &   # 先起空白 core
 easytier-web-lite --bind 127.0.0.1 --port 8919 \
   --rpc-portal tcp://127.0.0.1:15888 \
-  --static punch-fusion/web-lite/dist
+  --static punch-fusion/web-lite/dist \
+  --state punch-fusion/web-lite/preset-pc.json
 # 浏览器打开 http://127.0.0.1:8919
 ```
 
 参数：`--bind` / `--port` / `--rpc-portal` / `--static` / `--state`。
+
+## 预设（方案 B）：会合节点 + 高级默认勾选
+
+`punch-fusion/web-lite/preset-{pc,phone}.json` 是持久化 state 文件的**预设种子**：
+桥启动时按 `desired_enabled` 自动重放该网络，**无需手点"运行"**。两端各一份：
+
+| 项 | 值 |
+|---|---|
+| 初始节点 `peer_urls` | `tcp://183.230.36.171:11010`（社区会合节点） |
+| `enable_quic_proxy` | **开**（主通道） |
+| `enable_kcp_proxy` | **开**（兜底） |
+| `latency_first` | **开** |
+| `enable_udp_fec` | 关 |
+| `no_tun` | true |
+| 虚拟 IP | PC `10.99.5.2` / 手机 `10.99.5.1`（同网 `webcreated`/`web-7788`） |
+
+> 在网页"高级设置"里这些开关会**默认勾选**（取自 state 文件），可在 UI 里改并保存。
+> 类似"低延迟+高带宽"依据见 `docs/web-console-guide.md` §4.1、`test/results.md`。
 
 ## 实测（已验收）
 
