@@ -16,8 +16,12 @@
         "latency_first": true,
         "enable_kcp_proxy": true,
         "enable_quic_proxy": true,
-        "disable_tcp_hole_punching": true,
         "no_tun": true,
+        "listener_urls": [
+          "tcp://0.0.0.0:11010",
+          "udp://0.0.0.0:11010",
+          "wg://0.0.0.0:11011"
+        ],
         "peers": [
           {
             "uri": "tcp://183.230.36.171:11010"
